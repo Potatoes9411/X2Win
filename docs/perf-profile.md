@@ -182,3 +182,13 @@ Expected gain: about 50% of the "copies" kernel time.
 - Benchmark with one emulator instance and `VICTORY_D3D12_BACKGROUND=0`. That frees 4 cores of compile, and the source notes about 15% per frame from it.
 - Move `HostList::reset` host.rs:4432 (D3DKMT allocation destroy, 1.36 s wall) off the submit thread.
 - Turn off `log_memory_map` (copystat.rs:556/697) during timing runs.
+
+## Device method 0x218 (not a source of dropped draws)
+
+Slot 0x218 (index 67) is a console-only `ID3D12Device` method. The PC methods end at index 43, and the newer device levels start at 0x298. The title (`game_scarlett_master.exe`) passes `(description, iid, out)`. The description is 0x60 bytes: the root signature, then four (address, size) pairs and a 64-bit hash. The pairs are a header shared by a group of pipelines, a 20-byte layout entry, 256-byte-aligned GPU code of 0x180 to 0x1f9c0 bytes, and its metadata. There is no DXIL container. This is a compute pipeline taken from the title's own `d3d12PipelineCache`, already compiled for the console GPU.
+
+How it was mapped: by disassembling the title image at the call site, title+0x24800d5, with capstone. The calling function, title+0x2480050, looks the pipeline up in the title's cache and stores the root signature as the description's first word. It returns null when 0x218 fails. Its caller, title+0x247fd30, then makes the same pipeline with `CreateComputePipelineStateX` (0x1f0, at title+0x247fe66) from the shader container. So refusing 0x218 costs nothing. The pipeline is still made, cached and dispatched. `device.rs` now names it `native_compute`, refuses it with `out` null, and logs one INFO line.
+
+The "dropped N without a host pipeline" count does not come from 0x218. In base5-r2, about 99% of it is listed below each fps line as "a stage of the ray-tracing structure builder, which is off". That is `VICTORY_BVH_BUILDER` being unset (pipeline.rs, `Builder`). The rest is a handful of compute pipelines the host refuses (E_INVALIDARG; this needs the debug layer to diagnose) and a few untranslated shaders.
+
+Slot 0x1c8 is the graphics counterpart: the same kind of description with two hardware stages. It is called in a loop over a queue (title+0x24774c0) that skips an entry on failure, with no fallback in that loop. It is still unimplemented.

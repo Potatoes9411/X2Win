@@ -346,14 +346,15 @@ fn feature_levels(data: *mut c_void) -> HRESULT {
     }
 }
 
-/// Device methods 0x1c8 and 0x218 (`SLOT`). The title calls both
-/// (title+0x2477578 and title+0x24800d5) as `(this, description, interface
-/// id, out)`, asks for `ID3D12PipelineState`, and on success keeps the
-/// object `out` names and draws with it; on failure it goes without that
-/// pipeline, silently. What the descriptions hold is not known: the calls
-/// fail as they always did, with `out` null, and the first ones log the
-/// description's words and what its first word points at, so that the two
-/// methods can be written.
+/// Device method 0x1c8 (`SLOT`). The title calls it (title+0x2477578, in a
+/// loop over a queue of entries, title+0x24774c0) as `(this, description,
+/// interface id, out)` and asks for `ID3D12PipelineState`. The description
+/// is the root signature, then a graphics counterpart of [`NativeCompute`]:
+/// shared blobs, then per hardware stage GPU-resident code and its metadata
+/// (two stages seen), no DXIL container. On failure the loop moves on to
+/// its next entry. The calls fail as they always did, with `out` null, and
+/// the first ones log the description's words and what its first word
+/// points at.
 /// shortcut: not implemented. Answering `S_OK` here without making the
 /// pipeline would hand the title whatever its stack held as an object.
 extern "system" fn unknown_pipeline<const SLOT: usize>(
@@ -363,8 +364,8 @@ extern "system" fn unknown_pipeline<const SLOT: usize>(
     out: *mut This,
 ) -> HRESULT {
     use std::sync::atomic::{AtomicU32, Ordering};
-    static CALLS: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
-    let calls = CALLS[usize::from(SLOT == 0x218)].fetch_add(1, Ordering::Relaxed) + 1;
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
     if !out.is_null() {
         // SAFETY: the title's out pointer (a local of its own).
         unsafe { *out = std::ptr::null() };
@@ -394,6 +395,80 @@ extern "system" fn unknown_pipeline<const SLOT: usize>(
             description = format_args!("{description:x?}"),
             first_points_at = format_args!("{first:x?}"),
             "a pipeline creation method that is not implemented: the title goes without this pipeline"
+        );
+    }
+    E_NOTIMPL
+}
+
+/// A piece of title memory a [`NativeCompute`] names: address and bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Blob {
+    at: u64,
+    size: u64,
+}
+
+/// What device method 0x218 takes: a compute pipeline the title's own
+/// pipeline cache (`d3d12PipelineCache`) holds already compiled for the
+/// console GPU, without its DXIL container. Words as logged by earlier runs;
+/// `header`, `layout` and `metadata` lie back to back in one buffer of the
+/// title's (a `header` is shared by a group of pipelines, each pipeline's
+/// `layout` ends where its `metadata` starts), `code` is 256-byte aligned
+/// GPU memory, 0x180 to 0x1f9c0 bytes.
+/// shortcut: the blob formats are not decoded; `layout` is one 20-byte
+/// entry, the size of an FSSM root layout entry (`victory_shader::native`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NativeCompute {
+    root: This,
+    header: Blob,
+    layout: Blob,
+    code: Blob,
+    metadata: Blob,
+    unknown: [u64; 2],
+    hash: u64,
+}
+const _: () = assert!(size_of::<NativeCompute>() == 0x60);
+
+impl NativeCompute {
+    /// The words the title passes, if it passes any.
+    fn read(desc: *const NativeCompute) -> Option<NativeCompute> {
+        // SAFETY: the title passes its description (an entry of its cache,
+        // 0x60 bytes); null is tolerated.
+        (!desc.is_null()).then(|| unsafe { desc.read_unaligned() })
+    }
+}
+
+/// Device method 0x218: a compute pipeline from already compiled console
+/// code ([`NativeCompute`]). The title calls it from its pipeline cache
+/// lookup (title+0x2480050, called at title+0x247fe25) as `(this,
+/// description, interface id, out)`; when it fails, the lookup answers null
+/// and the title makes the same pipeline with `CreateComputePipelineStateX`
+/// (0x1f0, title+0x247fe66) from the shader's container, which we
+/// implement. So refusing costs a second call and nothing else: the
+/// pipeline is made, cached and drawn with as any other.
+/// shortcut: always refused. Making a pipeline from the native code alone
+/// needs the metadata decoded and a translation path that starts without a
+/// container; the container path gives the same pipeline.
+extern "system" fn native_compute(
+    _: This,
+    desc: *const NativeCompute,
+    _iid: *const Iid,
+    out: *mut This,
+) -> HRESULT {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !out.is_null() {
+        // SAFETY: the title's out pointer (a local of its own).
+        unsafe { *out = std::ptr::null() };
+    }
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        let d = NativeCompute::read(desc);
+        tracing::info!(
+            hash = ?d.map(|d| format!("{:016x}", d.hash)),
+            code_bytes = ?d.map(|d| d.code.size),
+            metadata_bytes = ?d.map(|d| d.metadata.size),
+            "precompiled compute pipelines (device method 0x218) are refused; the title makes each from its shader container instead (CreateComputePipelineStateX)"
         );
     }
     E_NOTIMPL
@@ -438,7 +513,7 @@ static FUNCTIONS: Table<160> = {
     f[57] = unknown_pipeline::<0x1c8> as *const (); // 0x1c8
     f[61] = descriptor::create_sampler_x as *const (); // 0x1e8
     f[62] = pipeline::create_compute_x as *const (); // 0x1f0
-    f[67] = unknown_pipeline::<0x218> as *const (); // 0x218
+    f[67] = native_compute as *const (); // 0x218
     f[69] = object::ignore as *const (); // 0x228 debug error filter
     f[70] = descriptor::create_placed_srv as *const (); // 0x230
     f[71] = descriptor::create_placed_uav as *const (); // 0x238
@@ -547,6 +622,44 @@ mod tests {
             assert!(fence.GetDevice(&mut device).is_ok());
             assert!(device.is_some());
         }
+    }
+
+    /// Method 0x218 reads the title's description as logged (run base5-r2,
+    /// its first call) and refuses with `out` null, which sends the title
+    /// to `CreateComputePipelineStateX`.
+    #[test]
+    fn precompiled_compute_pipelines_are_refused_cleanly() {
+        let words: [u64; 12] = [
+            0x201_be85_9490,
+            0xd_04d4_a6e0,
+            0x1c,
+            0xd_04d4_a6fc,
+            0x14,
+            0xd_4942_0000,
+            0x180,
+            0xd_04d4_a710,
+            0x118,
+            0xd_074d_26e0,
+            0xd_074a_1de0,
+            0xd7e7_b1a2_2f0c_3802,
+        ];
+        let desc = words.as_ptr().cast::<NativeCompute>();
+        let d = NativeCompute::read(desc).unwrap();
+        assert_eq!(d.root as u64, 0x201_be85_9490);
+        assert_eq!(d.header, Blob { at: 0xd_04d4_a6e0, size: 0x1c });
+        assert_eq!(d.layout.at, d.header.at + d.header.size);
+        assert_eq!((d.layout.size, d.metadata.at), (0x14, d.layout.at + 0x14));
+        assert_eq!(d.code, Blob { at: 0xd_4942_0000, size: 0x180 });
+        assert_eq!((d.metadata.size, d.hash), (0x118, 0xd7e7_b1a2_2f0c_3802));
+        assert_eq!(NativeCompute::read(std::ptr::null()), None);
+
+        type Create = extern "system" fn(This, *const NativeCompute, *const Iid, *mut This) -> HRESULT;
+        let device = device();
+        let create = slot::<Create>(device, 0x218);
+        let mut out = device; // anything non-null
+        assert!(create(device, desc, std::ptr::null(), &mut out) < 0);
+        assert!(out.is_null());
+        assert!(create(device, std::ptr::null(), std::ptr::null(), std::ptr::null_mut()) < 0);
     }
 
     #[test]
