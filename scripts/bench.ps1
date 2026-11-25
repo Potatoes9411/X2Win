@@ -27,6 +27,8 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $Exe) { $Exe = Join-Path $root "..\target\diag\victory.exe" }
 if (-not (Test-Path $Exe)) { throw "no diagnostics build at $Exe (cargo build --profile diag -p victory --features diagnostics)" }
 
+# A run left over from before (a killed script) would share the card.
+Get-Process victory -ErrorAction SilentlyContinue | Stop-Process -Force
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $dir = Join-Path $Out "$stamp-$Label"
 New-Item -ItemType Directory -Force $dir, $Cache, $Data | Out-Null
