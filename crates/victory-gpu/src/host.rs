@@ -5144,7 +5144,7 @@ impl HostList {
                 }
                 Step::Texture(staging) => {
                     if batch.texture_due(staging) {
-                        staging.refresh();
+                        batch.add_texture(staging);
                     }
                     continue;
                 }
@@ -5172,6 +5172,13 @@ fn wide_refresh() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_REFRESH").is_some_and(|v| v == "1"))
 }
 
+/// Whether a submission's texture refreshes run on several threads
+/// (`VICTORY_WIDE_TEXTURES=0` turns it off; on by default).
+fn wide_textures() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_TEXTURES").is_none_or(|v| v != "0"))
+}
+
 /// A submission's refreshes not done yet, merged per buffer copy into the
 /// range that covers them: done before a step that writes title memory or
 /// gives a range to shaders, and before the lists run.
@@ -5190,6 +5197,9 @@ struct Batch {
     index: std::collections::HashMap<usize, usize>,
     /// Staging buffers (by address) refreshed since the last title write.
     textures: std::collections::HashSet<usize>,
+    /// Textures due a refresh, done at the next [`Batch::flush`] (before the
+    /// next step that writes title memory, and before the lists run).
+    staged: Vec<std::sync::Arc<crate::texture::Staging>>,
 }
 
 impl Batch {
@@ -5246,7 +5256,40 @@ impl Batch {
         self.textures.clear();
     }
 
+    fn add_texture(&mut self, staging: &std::sync::Arc<crate::texture::Staging>) {
+        self.staged.push(staging.clone());
+    }
+
+    /// Refreshes the textures due. Each refresh reads title memory and
+    /// writes only its own staging buffer, so with [`wide_textures`] they
+    /// are spread over the threads kept for the snapshots. On one thread
+    /// the opening cutscene spent 2.3 s a frame here for 134 MB.
+    fn flush_textures(&mut self) {
+        if self.staged.is_empty() {
+            return;
+        }
+        if wide_textures() && self.staged.len() >= 2 {
+            let preparing = &PREPARING[2];
+            let started = std::time::Instant::now();
+            let before = preparing.load(Ordering::Relaxed);
+            let jobs: Vec<Box<dyn FnOnce() + Send>> = self
+                .staged
+                .drain(..)
+                .map(|staging| Box::new(move || staging.refresh()) as Box<dyn FnOnce() + Send>)
+                .collect();
+            crate::shadow::wide_run(jobs);
+            // Count the time it took, not the threads' sum.
+            let summed = preparing.load(Ordering::Relaxed).saturating_sub(before);
+            preparing.fetch_sub(summed.saturating_sub(started.elapsed().as_micros() as u64), Ordering::Relaxed);
+        } else {
+            for staging in self.staged.drain(..) {
+                staging.refresh();
+            }
+        }
+    }
+
     fn flush(&mut self) {
+        self.flush_textures();
         self.index.clear();
         // One write-watch asking for the copies that lie close together,
         // not one per copy.
