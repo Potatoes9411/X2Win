@@ -3,7 +3,8 @@
 # -Safe         without the newer, faster ways (the first thing to try when something is wrong)
 # -RayTracing   the title's own ray-traced indirect light: lit interiors, about a third slower
 # -Fsr4K        PC FidelityFX at 3840x2160 (quality, balanced or performance): FSR 4.1.2 where AMD's SDK offers it for the card, FSR 3.1 otherwise
-# -Console      series-x (the default, sharper) or series-s (1080p, less memory: for PCs with 32 GB of RAM)
+# -Console      auto (the default: series-s under 48 GB of RAM), series-x (sharper) or series-s (1080p, less memory)
+# -Tuning       auto (the default): settings for this PC's card and RAM (scripts\detect.ps1); none: the fork's own
 # -Build        target\diag (the default, the build all measurements are of) or target\release
 #               Light DRED is requested by default for diag and requires --features diagnostics.
 # -More         other settings: -More @{VICTORY_PANEL='1'}
@@ -13,7 +14,8 @@ param(
     [switch]$Safe,
     [switch]$RayTracing,
     [ValidateSet('quality', 'balanced', 'performance')][string]$Fsr4K,
-    [ValidateSet('series-x', 'series-s')][string]$Console = 'series-x',
+    [ValidateSet('auto', 'series-x', 'series-s')][string]$Console = 'auto',
+    [ValidateSet('auto', 'none')][string]$Tuning = 'auto',
     [ValidateSet('diag', 'release')][string]$Build = 'diag',
     [hashtable]$More = @{}
 )
@@ -31,6 +33,14 @@ if ($Safe) {
 }
 if ($RayTracing) { $settings.VICTORY_BVH_BUILDER = '1' }
 if ($Fsr4K) { $settings.VICTORY_FSR_4K = $Fsr4K.ToLowerInvariant() }
+. (Join-Path $PSScriptRoot 'detect.ps1')
+$pc = Get-PcInfo
+$auto = Get-AutoSettings $pc
+if ($Console -eq 'auto') { $Console = $auto.Console }
+if ($Tuning -eq 'auto') {
+    foreach ($k in $auto.Keys) { if ($k -like 'VICTORY_*') { $settings[$k] = $auto[$k] } }
+    Write-Host "This PC: $($pc.Gpu.Name) ($($pc.Gpu.VramGB) GB), $($pc.RamGB) GB of RAM: $($pc.Gpu.Vendor) settings, $Console"
+}
 foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }
 
 $victory = Join-Path $PSScriptRoot "..\target\$Build\victory.exe"
