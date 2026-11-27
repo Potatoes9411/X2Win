@@ -76,3 +76,10 @@
 *.swp
 Thumbs.db
 .DS_Store
+
+# X2Win launcher: built on each PC from the player's own game files.
+/launcher/art/
+/X2Win Launcher.exe
+/Play GTA VI.exe
+/launcher.ini
+/logs/

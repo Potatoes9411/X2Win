@@ -8,17 +8,37 @@
 # -Build        target\diag (the default, the build all measurements are of) or target\release
 #               Light DRED is requested by default for diag and requires --features diagnostics.
 # -More         other settings: -More @{VICTORY_PANEL='1'}
+# -SettingsFile the launcher's settings (launcher.ini: GameExe=, Console=, Tuning=, RayTracing=1, Safe=1,
+#               Fsr4K=, Build=, and VICTORY_*= lines); parameters given here win over it
+# -Log          the run's log to this file instead of the window
 # Run it from a normal window, not as administrator: the driver then keeps its shader cache elsewhere.
 param(
-    [Parameter(Mandatory)][string]$Exe,
+    [string]$Exe,
     [switch]$Safe,
     [switch]$RayTracing,
     [ValidateSet('quality', 'balanced', 'performance')][string]$Fsr4K,
     [ValidateSet('auto', 'series-x', 'series-s')][string]$Console = 'auto',
     [ValidateSet('auto', 'none')][string]$Tuning = 'auto',
     [ValidateSet('diag', 'release')][string]$Build = 'diag',
-    [hashtable]$More = @{}
+    [hashtable]$More = @{},
+    [string]$SettingsFile,
+    [string]$Log
 )
+if ($SettingsFile -and (Test-Path $SettingsFile)) {
+    $file = @{}
+    foreach ($line in Get-Content $SettingsFile) {
+        if ($line -match '^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$') { $file[$Matches[1]] = $Matches[2] }
+    }
+    if (-not $Exe -and $file.GameExe) { $Exe = $file.GameExe }
+    if (-not $PSBoundParameters.ContainsKey('Console') -and $file.Console) { $Console = $file.Console }
+    if (-not $PSBoundParameters.ContainsKey('Tuning') -and $file.Tuning) { $Tuning = $file.Tuning }
+    if (-not $PSBoundParameters.ContainsKey('Build') -and $file.Build) { $Build = $file.Build }
+    if (-not $Fsr4K -and $file.Fsr4K -and $file.Fsr4K -ne 'off') { $Fsr4K = $file.Fsr4K }
+    if ($file.RayTracing -eq '1') { $RayTracing = $true }
+    if ($file.Safe -eq '1') { $Safe = $true }
+    foreach ($k in $file.Keys) { if ($k -like 'VICTORY_*' -and -not $More.ContainsKey($k)) { $More[$k] = $file[$k] } }
+}
+if (-not $Exe) { Write-Host "No game: give -Exe or a settings file with GameExe=."; exit 1 }
 $settings = @{
     VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_RELAY = '2'; VICTORY_WIDE_BACK = '1'; VICTORY_CARD_REHASH_RUNS = '1'
     VICTORY_JOIN_COPIES = '1'; VICTORY_INDIRECT_WINDOW = '1'; VICTORY_RELAY_COPY = '1'; VICTORY_CARD_STEPS = '2'
@@ -59,4 +79,11 @@ if ($discarded) {
 }
 $Exe = (Resolve-Path $Exe).Path
 Push-Location (Join-Path $PSScriptRoot '..')   # victory.toml is looked for here
-try { & $victory run $Exe --execute --console $Console } finally { Pop-Location }
+try {
+    if ($Log) {
+        $p = Start-Process -FilePath $victory -ArgumentList 'run', "`"$Exe`"", '--execute', '--console', $Console `
+            -RedirectStandardError $Log -RedirectStandardOutput "$Log.out" -NoNewWindow -PassThru -Wait
+        exit $p.ExitCode
+    }
+    & $victory run $Exe --execute --console $Console
+} finally { Pop-Location }

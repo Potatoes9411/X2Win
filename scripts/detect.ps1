@@ -78,3 +78,17 @@ function Get-AutoSettings($pc) {
     }
     $s
 }
+
+# Run directly (not dot-sourced): what was found and the settings, as
+# key=value lines for the launcher.
+if ($MyInvocation.InvocationName -ne '.') {
+    $pc = Get-PcInfo
+    "GPU=$($pc.Gpu.Name)"
+    "VENDOR=$($pc.Gpu.Vendor)"
+    "VRAM_GB=$($pc.Gpu.VramGB)"
+    "RAM_GB=$($pc.RamGB)"
+    "CORES=$($pc.Cores)"
+    foreach ($g in $pc.Gpus) { "CARD=$($g.Name)" }
+    $auto = Get-AutoSettings $pc
+    foreach ($k in ($auto.Keys | Sort-Object)) { "$k=$($auto[$k])" }
+}

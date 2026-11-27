@@ -1,3 +1,31 @@
+# X2Win: GTA VI (Xbox Series version) on PC
+
+**[Step-by-step guide: from nothing to playing, in your Steam library](docs/X2WIN-GUIDE.md)**
+
+```powershell
+git clone https://github.com/Potatoes9411/X2Win
+cd X2Win
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+```
+
+The setup checks your PC, builds everything, and puts **GTA VI (X2Win)** on your
+desktop: a launcher with automatic or custom settings and a button that adds the
+game to Steam with artwork. It also builds `Play GTA VI.exe`, which starts the
+game directly. The icon and artwork are made from **your own copy** of the game.
+This repository contains no game files.
+
+What X2Win adds to [Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)
+(the fork it follows, described below):
+
+- **Settings for each PC** (`scripts/detect.ps1`): finds the graphics card and RAM and
+  picks the switches measured for them (NVIDIA on 32 GB: issue #346 there).
+- **NVIDIA speed fix**: copies of views' own bytes reused (`shadow::exact`, ~2,400 to
+  ~130 ms a frame of recording on an RTX 3080), and the 32 GB memory switches of PR #394.
+- **Faces move**: `_d16` accesses read integer views in tables (avatarmanz/VIctory-7900XTX#114).
+- **The launcher and setup** (`launcher/`, `scripts/setup.ps1`, `scripts/build-launcher.ps1`).
+
+---
+
 # VIctory on an RX 7900 XTX
 
 A fork of [VIctory](https://github.com/Marvisak/VIctory), a compatibility layer
