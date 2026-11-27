@@ -5607,7 +5607,9 @@ mod tests {
         };
         for (off, raw, len) in [(8, true, 128u64), (8, false, 4 * 456)] {
             let v = view(start + off, raw);
-            assert_eq!(width(&v), len.next_multiple_of(256));
+            // A copy of a view's own bytes is cut on a power of two, at least
+            // 64 KiB, so that copies let go can be reused (`shadow::exact`).
+            assert_eq!(width(&v), len.max(64 << 10).next_power_of_two());
             let (copy, address, bytes) = buffer_copy(&v).unwrap();
             assert_eq!((copy.span(), address, bytes), ((start + off, len), start + off, len));
         }

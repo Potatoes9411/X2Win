@@ -5650,85 +5650,205 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
     Some(shadow)
 }
 
-/// Copies of single buffer views' own bytes ([`exact`]), by (start,
-/// bytes), each with the asking that last took it; and the askings so far.
-#[allow(clippy::type_complexity)]
-static EXACT: Mutex<(u64, BTreeMap<(u64, u64), (Arc<Shadow>, u64)>)> = Mutex::new((0, BTreeMap::new()));
-
-/// Since the last frame line: askings for such copies, and copies made.
-static EXACT_STATS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
-
-/// A copy of the title memory `[address, address + len)` that starts at
-/// `address` itself: for a buffer view whose bytes do not start on an
-/// element of the copy its buffer has (`descriptor/host.rs` `view_home`).
-/// A host view counts its first element from its buffer's start; a console
-/// view starts at any address, and the title places views at ring
-/// positions inside its big GPU heap. Such a view was refused and its slot
-/// read zeros ("buffer view not on an element of its host copy", in every
-/// run; upstream VIctory 86a5ed6 found its meshlet culling constants and
-/// colour-bake parameter blocks among them and gives each a copy of its
-/// own bytes, as here).
+/// Copies of single buffer views' own bytes ([`exact`]): a copy of the title
+/// memory `[address, address + len)` that starts at `address` itself, for a
+/// buffer view whose bytes do not start on an element of the copy its buffer
+/// has (`descriptor/host.rs` `view_home`). Such a view was refused and its
+/// slot read zeros; upstream VIctory 86a5ed6 gives each a copy of its own
+/// bytes, as here.
 ///
-/// The copy is brought up to date and written back like any other (a list
-/// refreshes the copy its view's slot shows, `buffer_copy`). Kept by
-/// (start, bytes) for as long as a list or a slot holds it; of the others,
-/// those not asked for lately go once there are many (ring positions
-/// change every frame).
+/// The title places these views at ring positions that change every frame,
+/// so on NVIDIA about 700 copies a frame were made, each a
+/// `CreateCommittedResource` under one lock with a scan of the whole map per
+/// miss (Belobug/VIctory-Belobug-AMD#346: the recording threads at 2,377 ms
+/// a frame on an RTX 3080). Here the scan is throttled, buffers are made
+/// outside the lock, and copies let go are reused by power-of-two size after
+/// four frames (two idle, two in quarantine, so the card has finished with
+/// them); a reused copy has every page marked not copied (`Shadow::new`), so
+/// it is refreshed whole, and the bytes past its new length are zeroed.
+/// Code by ToolxMaster in #346.
+struct ExactCache {
+    tick: u64,
+    next_prune: u64,
+    /// `(shadow, last_used_frame)`.
+    map: BTreeMap<(u64, u64), (Arc<Shadow>, u64)>,
+    /// Evicted buffers waiting for in-flight GPU frames to retire before reuse:
+    /// `(evicted_frame, bucket_bytes, buffer, data_addr, old_len)`.
+    quarantine: std::collections::VecDeque<(u64, u64, ID3D12Resource, usize, u64)>,
+    /// Ready-to-reuse buffers keyed by bucket bytes: `(buffer, data_addr, old_len)`.
+    pool: BTreeMap<u64, Vec<(ID3D12Resource, usize, u64)>>,
+    /// Total bytes held in `quarantine` + `pool`.
+    pool_bytes: u64,
+}
+
+impl ExactCache {
+    const fn new() -> Self {
+        Self {
+            tick: 0,
+            next_prune: 0,
+            map: BTreeMap::new(),
+            quarantine: std::collections::VecDeque::new(),
+            pool: BTreeMap::new(),
+            pool_bytes: 0,
+        }
+    }
+}
+
+static EXACT: Mutex<ExactCache> = Mutex::new(ExactCache::new());
+
+/// Since the last frame line: askings for such copies, newly allocated copies,
+/// and copies satisfied by recycling a pooled buffer.
+static EXACT_STATS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
 pub(crate) fn exact(address: u64, len: u64) -> Option<Arc<Shadow>> {
-    /// Copies kept before the idle ones are looked for, and the askings an
-    /// idle one stays for.
     const MANY: usize = 256;
-    const LATELY: u64 = 512;
-    /// The largest, and no view the title made on purpose: off its dwords.
+    const IDLE_FRAMES: u64 = 2;
+    const QUARANTINE_FRAMES: u64 = 2;
     const MOST: u64 = 64 << 20;
+    const MIN_ALLOC: u64 = 64 << 10;
     if len == 0 || len > MOST || !address.is_multiple_of(4) {
         return None;
     }
+    let alloc_size = len.max(MIN_ALLOC).next_power_of_two().min(MOST);
+    let pool_limit: u64 = if crate::residency::limited_host_ram() { 256 << 20 } else { 320 << 20 };
+    let now_frame = crate::frame::current();
     EXACT_STATS[0].fetch_add(1, Ordering::Relaxed);
-    let mut guard = EXACT.lock().unwrap_or_else(|e| e.into_inner());
-    let (tick, map) = &mut *guard;
-    *tick += 1;
-    let now = *tick;
-    if let Some((shadow, used)) = map.get_mut(&(address, len)) {
-        *used = now;
-        shadow.used.store(crate::host::moment(), Ordering::Relaxed);
-        return Some(shadow.clone());
+
+    let mut to_drop: Vec<Arc<Shadow>> = Vec::new();
+    let pooled: Option<(ID3D12Resource, usize, u64)> = {
+        let mut cache = EXACT.lock().unwrap_or_else(|e| e.into_inner());
+        cache.tick += 1;
+        let now_tick = cache.tick;
+        if let Some((shadow, last_frame)) = cache.map.get_mut(&(address, len)) {
+            *last_frame = now_frame;
+            shadow.used.store(crate::host::moment(), Ordering::Relaxed);
+            return Some(shadow.clone());
+        }
+        // Graduate quarantined buffers whose GPU flights have retired.
+        while let Some(&(evicted_frame, ..)) = cache.quarantine.front() {
+            if now_frame < evicted_frame.saturating_add(QUARANTINE_FRAMES) {
+                break;
+            }
+            if let Some((_, bucket, buf, data_addr, old_len)) = cache.quarantine.pop_front() {
+                cache.pool.entry(bucket).or_default().push((buf, data_addr, old_len));
+            }
+        }
+        if cache.map.len() >= MANY && now_tick >= cache.next_prune {
+            cache.next_prune = now_tick + (cache.map.len() as u64 / 2).max(256);
+            let mut dead = Vec::new();
+            for (&key, (shadow, last_frame)) in &cache.map {
+                if now_frame >= last_frame.saturating_add(IDLE_FRAMES)
+                    && Arc::strong_count(shadow) == 1
+                    && crate::host::references(&shadow.buffer) == 1
+                {
+                    dead.push(key);
+                }
+            }
+            for key in dead {
+                if let Some((shadow, _)) = cache.map.remove(&key) {
+                    let bucket = shadow.width();
+                    let old_len = shadow.len;
+                    if cache.pool_bytes.saturating_add(bucket) <= pool_limit {
+                        let recycled = (now_frame, bucket, shadow.buffer.clone(), shadow.data as usize, old_len);
+                        drop(shadow);
+                        cache.quarantine.push_back(recycled);
+                        cache.pool_bytes += bucket;
+                    } else {
+                        to_drop.push(shadow);
+                    }
+                }
+            }
+        }
+        if let Some(bucket) = cache.pool.get_mut(&alloc_size)
+            && let Some(item) = bucket.pop()
+        {
+            cache.pool_bytes = cache.pool_bytes.saturating_sub(alloc_size);
+            Some(item)
+        } else {
+            None
+        }
+    };
+    drop(to_drop);
+
+    if let Some((buffer, data_addr, old_len)) = pooled {
+        let data = data_addr as *mut u8;
+        if old_len > len {
+            let clear_from = len as usize;
+            let clear_bytes = (old_len - len) as usize;
+            // SAFETY: buffer is mapped for `alloc_size >= old_len > len` and retired from GPU.
+            unsafe { std::ptr::write_bytes(data.add(clear_from), 0, clear_bytes) };
+        }
+        // SAFETY: a live buffer recycled after multi-frame GPU quarantine.
+        let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+        let shadow = Arc::new(Shadow::new(buffer, data, gpu, address, len));
+        let mut cache = EXACT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((existing, last_frame)) = cache.map.get_mut(&(address, len)) {
+            *last_frame = now_frame;
+            existing.used.store(crate::host::moment(), Ordering::Relaxed);
+            let out = existing.clone();
+            if cache.pool_bytes.saturating_add(alloc_size) <= pool_limit {
+                let recycled = (shadow.buffer.clone(), shadow.data as usize, len);
+                drop(shadow);
+                cache.pool.entry(alloc_size).or_default().push(recycled);
+                cache.pool_bytes += alloc_size;
+            }
+            return Some(out);
+        }
+        cache.map.insert((address, len), (shadow.clone(), now_frame));
+        EXACT_STATS[2].fetch_add(1, Ordering::Relaxed);
+        return Some(shadow);
     }
-    if map.len() >= MANY {
-        // Held by the map alone (no list), its buffer by the copy alone (no
-        // slot shows it), and not asked for lately.
-        map.retain(|_, (shadow, used)| {
-            Arc::strong_count(shadow) > 1 || crate::host::references(&shadow.buffer) > 1 || *used + LATELY > now
-        });
-    }
-    let (buffer, data) = host()?.shared_buffer(len.next_multiple_of(256))?;
+
+    // Allocate outside `EXACT` so worker threads never serialize on D3D12 resource creation.
+    let (buffer, data) = host()?.shared_buffer(alloc_size)?;
     crate::host::name(&buffer, || format!("title view {address:#x}+{len:#x}"));
     // SAFETY: a live buffer.
     let gpu = unsafe { buffer.GetGPUVirtualAddress() };
     let shadow = Arc::new(Shadow::new(buffer, data, gpu, address, len));
-    map.insert((address, len), (shadow.clone(), now));
-    EXACT_STATS[1].fetch_add(1, Ordering::Relaxed);
-    OWN_MADE.fetch_add(1, Ordering::Relaxed);
-    Some(shadow)
+    let mut extra: Option<Arc<Shadow>> = None;
+    let out = {
+        let mut cache = EXACT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((existing, last_frame)) = cache.map.get_mut(&(address, len)) {
+            *last_frame = now_frame;
+            existing.used.store(crate::host::moment(), Ordering::Relaxed);
+            let out = existing.clone();
+            if cache.pool_bytes.saturating_add(alloc_size) <= pool_limit {
+                let recycled = (shadow.buffer.clone(), shadow.data as usize, 0);
+                drop(shadow);
+                cache.pool.entry(alloc_size).or_default().push(recycled);
+                cache.pool_bytes += alloc_size;
+            } else {
+                extra = Some(shadow);
+            }
+            out
+        } else {
+            cache.map.insert((address, len), (shadow.clone(), now_frame));
+            EXACT_STATS[1].fetch_add(1, Ordering::Relaxed);
+            OWN_MADE.fetch_add(1, Ordering::Relaxed);
+            shadow
+        }
+    };
+    drop(extra);
+    Some(out)
 }
 
-/// Copies of single views' bytes made since the start.
 pub(crate) static OWN_MADE: AtomicU64 = AtomicU64::new(0);
 
-/// With the frame line: the buffer views that got a copy of their own
-/// bytes ([`exact`]), per frame over `frames`, and the copies kept now.
-/// Nothing while there are none.
 pub(crate) fn exact_line(frames: f64) {
-    let [asked, made] = [0, 1].map(|i| EXACT_STATS[i].swap(0, Ordering::Relaxed));
+    let [asked, made, reused] = [0, 1, 2].map(|i| EXACT_STATS[i].swap(0, Ordering::Relaxed));
     if asked == 0 {
         return;
     }
-    let kept = EXACT.lock().unwrap_or_else(|e| e.into_inner()).1.len();
+    let (kept, quarantined, pooled_mb) = {
+        let cache = EXACT.lock().unwrap_or_else(|e| e.into_inner());
+        (cache.map.len(), cache.quarantine.len(), cache.pool_bytes >> 20)
+    };
     tracing::info!(
         "buffer views off their copy's elements (they were refused and read zeros; VICTORY_VIEW_BYTES=0 refuses them again): \
-         {:.1} asked for per frame, {:.1} copies of their own bytes made per frame, {kept} kept",
+         {:.1} asked for per frame, {:.1} new + {:.1} recycled copies per frame, {kept} kept ({quarantined} quarantined, {pooled_mb} MB pooled)",
         asked as f64 / frames,
-        made as f64 / frames
+        made as f64 / frames,
+        reused as f64 / frames,
     );
 }
 
