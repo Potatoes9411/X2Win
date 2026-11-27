@@ -74,8 +74,9 @@ The setup:
 2. **Asks for your game folder.** Choose the folder from step 2.
 3. **Builds the program.** This takes 5-15 minutes the first time.
 4. **Translates the game's shaders.** This takes a few minutes, once.
-5. **Builds the launcher** with the GTA VI icon (made from your own game files)
-   and puts **GTA VI (X2Win)** on your desktop and in the Start menu.
+5. **Builds the launcher** (a Rust program) with the GTA VI icon, made from your
+   own game files. It puts **X2Win Launcher** on your desktop, and both
+   **X2Win Launcher** and **Grand Theft Auto VI** in the Start menu.
 
 When it says **All set**, you are done.
 
@@ -83,20 +84,21 @@ When it says **All set**, you are done.
 
 ## 5. Play
 
-Open **GTA VI (X2Win)** from the desktop and press **PLAY**.
+Open **X2Win Launcher** from the desktop and press **PLAY**.
 
 - The first time in the game is slow and stutters for a while: your graphics
   driver builds its shaders. It gets better the more you play.
 - If the screen stays black but you hear sound, wait: it is still building.
 - Controller: plug in an Xbox controller before you start.
-- Keyboard and mouse: turn on **Settings > Custom > GTA V-style keyboard and
-  mouse**. Press **F2** or **~** in game to lock the mouse for looking around.
+- Keyboard and mouse: turn on **Settings > Controls > Keyboard and mouse**.
+  Press **F2** or **~** in game to lock the mouse for looking around.
 
 ### Settings
 
 - **Automatic** (the default) picks the best settings for your graphics card and
   RAM. Most people should leave it on.
-- **Custom** lets you change everything:
+- **Custom** lets you change everything. Changing any setting switches to
+  Custom, and every change is saved as soon as you make it:
   - console profile: Series X is sharper, Series S is faster and uses less memory;
   - output resolution, FSR upscaling to 4K, brightness;
   - ray-traced lighting, which is slower;
@@ -114,10 +116,26 @@ Press **ADD TO STEAM** in the launcher and choose:
   settings, using `Play GTA VI.exe`.
 
 Steam closes for a moment while the game is added, then starts again. The
-library cover, banner and background are made from your own game files. For
-community artwork instead, make a free API key at
+library cover, banner, background and icon are made automatically from your own
+game files: no account or API key is needed.
+
+Optional: for community-made artwork instead, make a free key at
 <https://www.steamgriddb.com/profile/preferences/api>, paste it into
-**Settings > Steam artwork** and choose **Download from SteamGridDB**.
+**Settings > Steam artwork**, and turn on **Use SteamGridDB community art** when
+you add the game.
+
+### Pin it to the taskbar, Start or the desktop
+
+Press **PIN & SHORTCUTS**, choose **Play GTA VI** (straight into the game) or
+**X2Win Launcher** (the menu), then:
+
+- **TASKBAR**: Windows 11 asks "Pin to taskbar?". Click **Yes**. This needs an
+  up-to-date Windows 11. If Windows doesn't allow it on your PC, the launcher
+  opens the Apps window: right-click the program and choose **Pin to taskbar**.
+- **START MENU**: adds it to Start (All apps) and opens the Apps window.
+  Windows doesn't let programs pin themselves to the top of Start, so
+  right-click it there and choose **Pin to Start**.
+- **DESKTOP**: puts a shortcut on your desktop.
 
 ---
 
@@ -136,8 +154,8 @@ pulls the newest version, rebuilds and translates shaders again.
 | "No game_scarlett_master.exe" | Choose the folder that holds the game's files directly, not a folder above it. |
 | Very low fps, stuttering sound | Close your browser, Discord and other programs. Use **Automatic**, or **Series S** in Custom. |
 | Black screen with sound | Wait a minute: shaders are still being built. |
-| The game closes or crashes | Press **LOGS** in the launcher and share the newest `.log` file when you ask for help. Try **Safe mode** in Custom. |
-| It uses the wrong graphics card (laptops) | Settings > Custom > Graphics card: choose your NVIDIA or AMD card. |
+| The game closes or crashes | Press **OPEN LOGS** in the launcher and share the newest `.log` file when you ask for help. Try **Safe mode** in Custom. |
+| It uses the wrong graphics card (laptops) | Settings > Performance > Graphics card: choose your NVIDIA or AMD card. |
 | Faces do not move | Known on some cards; it is being worked on. |
 
 ---

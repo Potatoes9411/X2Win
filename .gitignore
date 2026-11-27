@@ -79,6 +79,7 @@ Thumbs.db
 
 # X2Win launcher: built on each PC from the player's own game files.
 /launcher/art/
+/launcher/target/
 /X2Win Launcher.exe
 /Play GTA VI.exe
 /launcher.ini

@@ -8,9 +8,10 @@ cd X2Win
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
 
-The setup checks your PC, builds everything, and puts **GTA VI (X2Win)** on your
-desktop: a launcher with automatic or custom settings and a button that adds the
-game to Steam with artwork. It also builds `Play GTA VI.exe`, which starts the
+The setup checks your PC, builds everything, and puts **X2Win Launcher** on your
+desktop: a launcher (Rust, egui) with automatic or custom settings, a button that
+adds the game to Steam with artwork, and one that pins it to the taskbar (with
+the Windows 11 pin prompt), Start or the desktop. It also builds `Play GTA VI.exe`, which starts the
 game directly. The icon and artwork are made from **your own copy** of the game.
 This repository contains no game files.
 
@@ -22,7 +23,7 @@ What X2Win adds to [Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIct
 - **NVIDIA speed fix**: copies of views' own bytes reused (`shadow::exact`, ~2,400 to
   ~130 ms a frame of recording on an RTX 3080), and the 32 GB memory switches of PR #394.
 - **Faces move**: `_d16` accesses read integer views in tables (avatarmanz/VIctory-7900XTX#114).
-- **The launcher and setup** (`launcher/`, `scripts/setup.ps1`, `scripts/build-launcher.ps1`).
+- **The launcher and setup** (`launcher/`, a Rust program; `scripts/setup.ps1`, `scripts/build-launcher.ps1`).
 
 ---
 

@@ -9,7 +9,8 @@
 # 3. pulls the newest code (unless -NoUpdate), builds the emulator;
 # 4. translates every shader ahead of time (a few minutes, once per update);
 # 5. builds X2Win Launcher.exe and Play GTA VI.exe with the game's icon
-#    (made from your own files) and puts the launcher on the desktop.
+#    (made from your own files), puts the launcher on the desktop and both
+#    programs in the Start menu.
 # Nothing of the game is downloaded or uploaded: you supply it.
 param([string]$GameDir, [switch]$NoUpdate)
 $ErrorActionPreference = 'Stop'
@@ -112,17 +113,16 @@ if ($LASTEXITCODE -ne 0) { Warn "Some shaders did not translate; the game makes 
 
 Step "Building the launcher"
 & (Join-Path $PSScriptRoot 'build-launcher.ps1') -GameDir $GameDir
-$shell = New-Object -ComObject WScript.Shell
-foreach ($place in @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) ''))) {
-    $link = $shell.CreateShortcut((Join-Path $place 'GTA VI (X2Win).lnk'))
-    $link.TargetPath = Join-Path $root 'X2Win Launcher.exe'
-    $link.WorkingDirectory = $root
-    $link.IconLocation = (Join-Path $root 'X2Win Launcher.exe') + ',0'
-    $link.Save()
+# Shortcuts made by the launcher itself, with its app id (Windows needs it to
+# pin the programs to the taskbar). The older "GTA VI (X2Win)" ones go.
+foreach ($place in [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')) {
+    Remove-Item (Join-Path $place 'GTA VI (X2Win).lnk') -ErrorAction SilentlyContinue
 }
-Ok "Shortcut 'GTA VI (X2Win)' on the desktop and in the Start menu"
+$p = Start-Process -FilePath (Join-Path $root 'X2Win Launcher.exe') -ArgumentList '--make-shortcuts' -Wait -PassThru
+if ($p.ExitCode -eq 0) { Ok "'X2Win Launcher' on the desktop; 'Grand Theft Auto VI' and 'X2Win Launcher' in the Start menu" }
+else { Warn "The shortcuts were not made (code $($p.ExitCode)): start 'X2Win Launcher.exe' from this folder." }
 
 Write-Host ""
-Write-Host "  All set. Start 'GTA VI (X2Win)' from the desktop." -ForegroundColor Green
-Write-Host "  In the launcher: Settings (automatic or custom), Add to Steam, Setup & Update." -ForegroundColor Green
+Write-Host "  All set. Start 'X2Win Launcher' from the desktop." -ForegroundColor Green
+Write-Host "  In the launcher: Settings (automatic or custom), Add to Steam, Pin & Shortcuts, Setup & Update." -ForegroundColor Green
 Write-Host "  The first time in the game stutters while your graphics driver builds its pipelines." -ForegroundColor DarkGray
