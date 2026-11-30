@@ -85,6 +85,40 @@ about 10 frames a second in the opening, about 38 shown with 4x frame
 generation. Frame generation makes motion smoother, but the game doesn't respond
 any faster. 32 GB of RAM is the minimum; close other programs while playing.
 
+## For testers (PortWatch and others)
+
+**Test X2Win's own engine.** On NVIDIA cards the launcher picks VIctory-NVIDIA by
+default, and that is VIctory-NVIDIA unchanged (test it under its own name). What is
+new here is X2Win's engine and the launcher.
+
+1. Install with the commands at the top of this page. Your own copy of the game
+   only; never share or ask for game files or builds.
+2. In the launcher: **SETTINGS > Custom**, then:
+   - **Engine:** X2Win
+   - **Console:** Series X
+   - **FSR upscaling to 4K:** Quality (it renders at 1440p and upscales to 4K,
+     PortWatch's base)
+   - **Ray tracing:** off (or on: say which in your report)
+   - leave the rest as it is
+3. Press **PLAY**. The first start builds shaders and can stay black for minutes:
+   wait, don't report that as a hang. Test from a second start.
+4. Press **F3** for the stats. The first number is the real frame rate.
+5. Play the opening, then walk or drive for at least 10 minutes.
+
+What to report:
+
+- How far it gets: doesn't start, main menu, in the world, or playable (you
+  controlled a character).
+- Real fps while playing (from F3), and any crashes, with how long it ran.
+- Video memory and RAM use (Task Manager > Performance) while playing.
+- Graphics problems: missing textures, stretched triangles, black or flickering
+  areas, low-detail characters.
+- Your graphics card, CPU, RAM and Windows version.
+- Evidence: a screenshot with F3 on, and for crashes, the newest log from
+  **OPEN LOGS**.
+
+The game's process is `victory.exe`.
+
 ## What X2Win changes in its engine
 
 X2Win's own engine is Belobug's [VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)
