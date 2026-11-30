@@ -50,7 +50,7 @@ This guide does not cover how to copy a game off a console.
 
 ```powershell
 cd D:\
-git clone https://github.com/Potatoes9411/X2Win
+git clone https://github.com/X2Win-scarlett/X2Win
 cd X2Win
 ```
 

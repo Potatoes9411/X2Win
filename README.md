@@ -10,7 +10,7 @@ own console: this repository contains no game files, and none are shared.
 You need Git first: <https://git-scm.com/download/win>. Then, in PowerShell:
 
 ```powershell
-git clone https://github.com/Potatoes9411/X2Win
+git clone https://github.com/X2Win-scarlett/X2Win
 cd X2Win
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
@@ -192,7 +192,7 @@ tools, and your own dump of the title.
 You need Git first: <https://git-scm.com/download/win>. Then, in PowerShell:
 
 ```powershell
-git clone https://github.com/Potatoes9411/X2Win
+git clone https://github.com/X2Win-scarlett/X2Win
 cd X2Win
 copy victory.example.toml victory.toml      # then set your paths, outside this folder
 cargo build --locked --profile diag -p victory --features diagnostics
