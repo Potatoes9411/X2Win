@@ -3,6 +3,7 @@
 //! is saved the moment it changes.
 
 use crate::detect::Detected;
+use crate::engine::{self, Engine};
 use crate::settings::{self, Settings};
 use crate::pin::{self, TaskbarResult, Which};
 use crate::{game, steam};
@@ -307,6 +308,7 @@ struct Form {
     game_path: String,
     custom: bool,
     console: usize,
+    quality: usize,
     output: usize,
     upscale: usize,
     brightness: i32,
@@ -324,9 +326,16 @@ struct Form {
     panel: bool,
     extra: String,
     grid_key: String,
+    // Not part of Automatic/Custom: which engine, and VIctory-NVIDIA's own picture options.
+    engine: usize,
+    dlss: usize,
+    frame_gen: usize,
 }
 
 const CONSOLES: [&str; 3] = ["auto", "series-x", "series-s"];
+const DLSS_MODES: [&str; 5] = ["off", "dlaa", "quality", "balanced", "performance"];
+const FRAME_GENS: [&str; 4] = ["0", "2", "3", "4"];
+const QUALITIES: [&str; 3] = ["full", "balanced", "performance"];
 const OUTPUTS: [&str; 3] = ["", "1920x1080", "2560x1440"];
 const UPSCALES: [&str; 4] = ["", "quality", "balanced", "performance"];
 
@@ -344,6 +353,7 @@ impl Form {
             game_path,
             custom: false,
             console: CONSOLES.iter().position(|c| *c == auto("Console")).unwrap_or(0),
+            quality: QUALITIES.iter().position(|q| *q == auto("Quality")).unwrap_or(0),
             output: 0,
             upscale: 0,
             brightness: ((parse("VICTORY_AMBIENT", 0.8) * 100.0).round() as i32).clamp(20, 120),
@@ -361,18 +371,37 @@ impl Form {
             panel: false,
             extra: String::new(),
             grid_key,
+            engine: 0,
+            dlss: 0,
+            frame_gen: 0,
+        }
+    }
+
+    /// The recommended settings, keeping this form's engine choices.
+    fn reset(&self, d: &Detected) -> Form {
+        Form {
+            engine: self.engine,
+            dlss: self.dlss,
+            frame_gen: self.frame_gen,
+            ..Form::recommended(d, self.game_path.clone(), self.grid_key.clone())
         }
     }
 
     fn load(s: &Settings, d: &Detected) -> Form {
         let game = s.game_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| s.get("GameExe").to_owned());
         let mut f = Form::recommended(d, game, s.get("SteamGridDbKey").to_owned());
+        f.engine = engine::CHOICES.iter().position(|c| *c == s.get("Engine")).unwrap_or(0);
+        f.dlss = DLSS_MODES.iter().position(|m| *m == s.get("NvDlss")).unwrap_or(0);
+        f.frame_gen = FRAME_GENS.iter().position(|n| *n == s.get("NvFrameGen")).unwrap_or(0);
         if !s.custom() {
             return f;
         }
         let parse = |k: &str| s.get(k).parse::<f64>().ok();
         f.custom = true;
         f.console = CONSOLES.iter().position(|c| *c == s.get("Console")).unwrap_or(0);
+        if let Some(q) = QUALITIES.iter().position(|q| *q == s.get("Quality")) {
+            f.quality = q;
+        }
         f.output = OUTPUTS.iter().position(|o| !o.is_empty() && *o == s.get("VICTORY_OUTPUT")).unwrap_or(0);
         f.upscale = UPSCALES.iter().position(|u| !u.is_empty() && *u == s.get("Fsr4K")).unwrap_or(0);
         if let Some(a) = parse("VICTORY_AMBIENT") {
@@ -411,6 +440,15 @@ impl Form {
         s.set("GameExe", self.game_path.trim());
         s.set("SteamGridDbKey", self.grid_key.trim());
         s.set("Tuning", "auto");
+        if self.engine > 0 {
+            s.set("Engine", engine::CHOICES[self.engine]);
+        }
+        if self.dlss > 0 {
+            s.set("NvDlss", DLSS_MODES[self.dlss]);
+        }
+        if self.frame_gen > 0 {
+            s.set("NvFrameGen", FRAME_GENS[self.frame_gen]);
+        }
         if !self.custom {
             s.set("Mode", "auto");
             s.set("Console", "auto");
@@ -418,6 +456,7 @@ impl Form {
         }
         s.set("Mode", "custom");
         s.set("Console", CONSOLES[self.console]);
+        s.set("Quality", QUALITIES[self.quality]);
         s.set("VICTORY_OUTPUT", OUTPUTS[self.output]);
         s.set("Fsr4K", UPSCALES[self.upscale]);
         s.set("VICTORY_AMBIENT", num(f64::from(self.brightness) / 100.0));
@@ -548,6 +587,13 @@ impl App {
     fn poll(&mut self, ctx: &egui::Context) {
         if let Some(rx) = &self.detect_rx {
             if let Ok(d) = rx.try_recv() {
+                // Kept for Play GTA VI.exe, which starts without detecting.
+                let before = self.settings.clone();
+                self.settings.set("Vendor", d.vendor.as_str());
+                self.settings.set("AutoConsole", d.auto("Console"));
+                if self.settings != before {
+                    let _ = self.settings.save();
+                }
                 self.form = Some(Form::load(&self.settings, &d));
                 self.detected = Some(d);
                 self.detect_rx = None;
@@ -586,10 +632,10 @@ impl App {
 
     fn play(&mut self) {
         match game::start(&mut self.settings) {
-            Ok(child) => {
+            Ok((child, engine)) => {
                 self.game = Some(child);
                 self.started = Some(Instant::now());
-                self.status = "Starting GTA VI... the first start can take a few minutes.".to_owned();
+                self.status = format!("Starting GTA VI on {}... the first start can take a few minutes.", engine.name());
             }
             Err(e) => self.status = e,
         }
@@ -597,7 +643,11 @@ impl App {
 
     fn save(&mut self) {
         let (Some(form), Some(d)) = (&self.form, &self.detected) else { return };
-        self.settings = form.settings(d);
+        let mut s = form.settings(d);
+        for k in settings::KEPT {
+            s.set(k, self.settings.get(k));
+        }
+        self.settings = s;
         match self.settings.save() {
             Ok(()) => self.saved_at = Some(Instant::now()),
             Err(e) => self.status = format!("Could not save launcher.ini: {e}"),
@@ -744,6 +794,7 @@ impl App {
             None => ("Detecting your PC...".to_owned(), String::new()),
         };
         let mode = if self.settings.custom() { "CUSTOM SETTINGS" } else { "AUTOMATIC SETTINGS" };
+        let mode = format!("{mode}  ·  {} ENGINE", engine::resolve(&self.settings).0.name().to_uppercase());
         p.text(info.min + vec2(18.0, 14.0), Align2::LEFT_TOP, mode, heavy(13.0), CYAN);
         p.text(info.min + vec2(18.0, 36.0), Align2::LEFT_TOP, summary, semi(14.5), TEXT);
         let rec = egui::text::LayoutJob::simple(rec, body(12.5), DIM, info.width() - 36.0);
@@ -767,6 +818,10 @@ impl App {
                     ui.ctx().request_repaint();
                 }
             }
+            if !self.status.is_empty() {
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new(&self.status).font(semi(13.5)).color(ORANGE));
+            }
         });
         ui.add_space(10.0);
         let Some(d) = self.detected.clone() else {
@@ -776,6 +831,8 @@ impl App {
         };
         let Some(mut f) = self.form.clone() else { return };
         let before = f.clone();
+        let (installed, files, menu) = (engine::nvidia_installed(), engine::nvidia_files(), engine::menu_file().is_file());
+        let mut message: Option<String> = None;
 
         egui::ScrollArea::vertical().auto_shrink(false).show(&mut ui, |ui| {
             ui.set_width(ui.available_width() - 14.0);
@@ -788,7 +845,7 @@ impl App {
                         let mut mode = usize::from(f.custom);
                         if segmented(ui, &mut mode, &["Automatic", "Custom"], 260.0).changed() {
                             if mode == 0 {
-                                f = Form::recommended(&d, f.game_path.clone(), f.grid_key.clone());
+                                f = f.reset(&d);
                             } else {
                                 f.custom = true;
                             }
@@ -799,9 +856,85 @@ impl App {
                 ui.label(egui::RichText::new(format!("Recommended: {}", d.recommendation())).font(body(13.0)).color(DIM));
                 ui.add_space(6.0);
                 if neon_button(ui, "RESET TO RECOMMENDED", Kind::Secondary, vec2(230.0, 36.0), true).clicked() {
-                    f = Form::recommended(&d, f.game_path.clone(), f.grid_key.clone());
+                    f = f.reset(&d);
                 }
             });
+            card(ui, "ENGINE", |ui| {
+                row(
+                    ui,
+                    "Emulator",
+                    "Automatic: VIctory-NVIDIA on NVIDIA cards, X2Win (from Belobug's AMD version) on AMD and other cards",
+                    |ui| {
+                        segmented(ui, &mut f.engine, &["Automatic", "X2Win", "VIctory-NVIDIA"], 390.0);
+                    },
+                );
+                let (eng, why) = engine::resolve_with(engine::CHOICES[f.engine], &d.vendor, installed);
+                ui.label(egui::RichText::new(format!("Plays with: {} ({why})", eng.name())).font(semi(13.5)).color(CYAN));
+                ui.label(
+                    egui::RichText::new("Both read the same saves; they are copied aside each time the engine changes.")
+                        .font(body(13.0))
+                        .color(DIM),
+                );
+            });
+            let (eng, _) = engine::resolve_with(engine::CHOICES[f.engine], &d.vendor, installed);
+            let x2 = eng == Engine::X2Win;
+            if !x2 {
+                card(ui, "VICTORY-NVIDIA", |ui| {
+                    let dlss_hint = if files {
+                        "NVIDIA's upscaler: a sharper picture. It does not raise the frame rate here"
+                    } else {
+                        "Needs NVIDIA's DLSS files: GET NVIDIA FILES below"
+                    };
+                    row(ui, "DLSS", dlss_hint, |ui| {
+                        combo(ui, "dlss", &mut f.dlss, &["Off", "DLAA", "Quality", "Balanced", "Performance"]);
+                    });
+                    row(
+                        ui,
+                        "Frame generation",
+                        "Adds made-up frames between real ones: smoother motion, but the game responds no faster. Turns DLSS on",
+                        |ui| {
+                            combo(ui, "framegen", &mut f.frame_gen, &["Off", "2x", "3x", "4x"]);
+                        },
+                    );
+                    if f.frame_gen > 0 && f.dlss == 0 {
+                        f.dlss = 2;
+                    }
+                    if !files {
+                        ui.add_space(4.0);
+                        if neon_button(ui, "GET NVIDIA FILES", Kind::Secondary, vec2(200.0, 36.0), true).clicked() {
+                            message = Some(match engine::get_nvidia_files() {
+                                Ok(()) => "Getting NVIDIA's files in their own window (about 70 MB, once).".to_owned(),
+                                Err(e) => e,
+                            });
+                        }
+                        ui.label(
+                            egui::RichText::new("Downloads about 70 MB from NVIDIA's own GitHub, once. Without them: no DLSS and no frame generation.")
+                                .font(body(13.0))
+                                .color(DIM),
+                        );
+                    }
+                    if menu {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Settings saved in the game's F1 menu win over the ones here.")
+                                .font(semi(13.5))
+                                .color(ORANGE),
+                        );
+                        if neon_button(ui, "CLEAR F1 MENU SETTINGS", Kind::Secondary, vec2(240.0, 36.0), true).clicked() {
+                            let file = engine::menu_file();
+                            message = Some(match std::fs::rename(&file, file.with_extension("txt.old")) {
+                                Ok(()) => "F1 menu settings cleared (kept as victory-settings.txt.old).".to_owned(),
+                                Err(e) => format!("Could not clear the F1 menu settings: {e}"),
+                            });
+                        }
+                    }
+                    ui.label(
+                        egui::RichText::new("In the game, F1 opens VIctory-NVIDIA's own menu (picture, DLSS, frame generation, save sharing).")
+                            .font(body(13.0))
+                            .color(DIM),
+                    );
+                });
+            }
             card(ui, "GAME", |ui| {
                 row(ui, "Game program", "game_scarlett_master.exe in your own copy of the game", |ui| {
                     if neon_button(ui, "BROWSE", Kind::Secondary, vec2(96.0, 32.0), true).clicked() {
@@ -815,23 +948,46 @@ impl App {
             // From here on, any change switches to Custom.
             let auto_before = f.clone();
             card(ui, "PICTURE", |ui| {
+                if x2 {
+                    row(
+                        ui,
+                        "Graphics quality",
+                        "Detail distance (VICTORY_LOD_SCALE): Performance 0.5, Balanced 0.75, Full the game's own; closer detail means fewer draws a frame",
+                        |ui| {
+                            segmented(ui, &mut f.quality, &["Full", "Balanced", "Performance"], 330.0);
+                        },
+                    );
+                }
                 row(ui, "Console profile", "Series S uses less memory (best under 48 GB of RAM); Series X is sharper", |ui| {
                     segmented(ui, &mut f.console, &["Auto", "Series X", "Series S"], 300.0);
-                });
-                row(ui, "Output resolution", "The window's picture size", |ui| {
-                    combo(ui, "output", &mut f.output, &["Native", "1920 x 1080", "2560 x 1440"]);
-                });
-                row(ui, "FSR upscaling to 4K", "AMD FSR: renders lower and sharpens up to 4K", |ui| {
-                    combo(ui, "fsr", &mut f.upscale, &["Off", "Quality", "Balanced", "Performance"]);
                 });
                 row(ui, "Brightness", "Ambient light (100 = normal)", |ui| {
                     ui.add(egui::Slider::new(&mut f.brightness, 20..=120).suffix(" %"));
                 });
-                row(ui, "Ray tracing", "Better lighting, much slower", |ui| {
-                    toggle(ui, &mut f.ray_tracing);
-                });
                 row(ui, "Unlock 60 fps", "Lets the game run past 30 fps (may break timing)", |ui| {
                     toggle(ui, &mut f.fps60);
+                });
+                if !x2 {
+                    return;
+                }
+                row(ui, "Output resolution", "The window's picture size", |ui| {
+                    combo(ui, "output", &mut f.output, &["Native", "1920 x 1080", "2560 x 1440"]);
+                });
+                // The emulator refuses FSR 4K outside the Series X profile.
+                let series_x = f.console == 1;
+                if !series_x {
+                    f.upscale = 0;
+                }
+                let hint = if series_x {
+                    "AMD FSR: renders lower and sharpens up to 4K"
+                } else {
+                    "Needs the Series X console profile"
+                };
+                row(ui, "FSR upscaling to 4K", hint, |ui| {
+                    ui.add_enabled_ui(series_x, |ui| combo(ui, "fsr", &mut f.upscale, &["Off", "Quality", "Balanced", "Performance"]));
+                });
+                row(ui, "Ray tracing", "Better lighting, much slower", |ui| {
+                    toggle(ui, &mut f.ray_tracing);
                 });
             });
             card(ui, "PERFORMANCE", |ui| {
@@ -841,53 +997,58 @@ impl App {
                 row(ui, "Graphics card", "Which card runs the game", |ui| {
                     combo(ui, "card", &mut f.card, &names);
                 });
+                row(ui, "Emulator build", "Release is faster; build it once in Setup", |ui| {
+                    segmented(ui, &mut f.build, &["diag", "release"], 200.0);
+                });
+                if !x2 {
+                    return;
+                }
                 row(ui, "Shader wait", "How long a frame waits for a new shader (ms). Lower can show black frames", |ui| {
                     ui.add(egui::Slider::new(&mut f.wait, 0..=2000).suffix(" ms"));
                 });
                 row(ui, "Shader workers", "Threads that build shaders", |ui| {
                     ui.add(egui::Slider::new(&mut f.workers, 1..=32));
                 });
-                row(ui, "Emulator build", "Release is faster; build it once in Setup", |ui| {
-                    segmented(ui, &mut f.build, &["diag", "release"], 200.0);
-                });
                 row(ui, "Safe mode", "Turns the renderer patches off, for crashes", |ui| {
                     toggle(ui, &mut f.safe);
                 });
             });
-            card(ui, "RENDERER PATCHES", |ui| {
-                for (i, (_, name)) in PORTS.iter().enumerate() {
-                    let hint = match i {
-                        1 | 2 => "Off on NVIDIA by default",
-                        _ => "",
-                    };
-                    row(ui, name, hint, |ui| {
-                        toggle(ui, &mut f.ports[i]);
+            if x2 {
+                card(ui, "RENDERER PATCHES", |ui| {
+                    for (i, (_, name)) in PORTS.iter().enumerate() {
+                        let hint = match i {
+                            1 | 2 => "Off on NVIDIA by default",
+                            _ => "",
+                        };
+                        row(ui, name, hint, |ui| {
+                            toggle(ui, &mut f.ports[i]);
+                        });
+                    }
+                });
+                card(ui, "CONTROLS", |ui| {
+                    row(ui, "Keyboard and mouse", "Play without a controller", |ui| {
+                        toggle(ui, &mut f.kbm);
                     });
-                }
-            });
-            card(ui, "CONTROLS", |ui| {
-                row(ui, "Keyboard and mouse", "Play without a controller", |ui| {
-                    toggle(ui, &mut f.kbm);
+                    row(ui, "Mouse sensitivity", "", |ui| {
+                        ui.add_enabled(f.kbm, egui::Slider::new(&mut f.sens, 0.1..=10.0).fixed_decimals(1));
+                    });
+                    row(ui, "Invert mouse Y", "", |ui| {
+                        ui.add_enabled_ui(f.kbm, |ui| toggle(ui, &mut f.invert_y));
+                    });
                 });
-                row(ui, "Mouse sensitivity", "", |ui| {
-                    ui.add_enabled(f.kbm, egui::Slider::new(&mut f.sens, 0.1..=10.0).fixed_decimals(1));
+                card(ui, "ADVANCED", |ui| {
+                    row(ui, "Performance overlay", "Frame time and stats on screen", |ui| {
+                        toggle(ui, &mut f.panel);
+                    });
+                    ui.label(egui::RichText::new("More switches, one VICTORY_NAME=value per line (README lists them)").font(body(13.0)).color(DIM));
+                    ui.add(
+                        egui::TextEdit::multiline(&mut f.extra)
+                            .desired_rows(3)
+                            .desired_width(f32::INFINITY)
+                            .font(egui::TextStyle::Monospace),
+                    );
                 });
-                row(ui, "Invert mouse Y", "", |ui| {
-                    ui.add_enabled_ui(f.kbm, |ui| toggle(ui, &mut f.invert_y));
-                });
-            });
-            card(ui, "ADVANCED", |ui| {
-                row(ui, "Performance overlay", "Frame time and stats on screen", |ui| {
-                    toggle(ui, &mut f.panel);
-                });
-                ui.label(egui::RichText::new("More switches, one VICTORY_NAME=value per line (README lists them)").font(body(13.0)).color(DIM));
-                ui.add(
-                    egui::TextEdit::multiline(&mut f.extra)
-                        .desired_rows(3)
-                        .desired_width(f32::INFINITY)
-                        .font(egui::TextStyle::Monospace),
-                );
-            });
+            }
             if f != auto_before && !f.custom {
                 f.custom = true;
             }
@@ -899,6 +1060,9 @@ impl App {
             });
         });
 
+        if let Some(m) = message {
+            self.status = m;
+        }
         if f != before {
             self.form = Some(f);
             self.save();

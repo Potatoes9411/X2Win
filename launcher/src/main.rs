@@ -7,6 +7,7 @@
 #![windows_subsystem = "windows"]
 
 mod detect;
+mod engine;
 mod game;
 mod pin;
 mod settings;
@@ -49,7 +50,7 @@ fn main() {
     if direct_mode() {
         let mut s = settings::Settings::load();
         match game::start(&mut s) {
-            Ok(mut child) => {
+            Ok((mut child, _)) => {
                 let _ = child.wait();
             }
             Err(e) => message_box(&e, "Play GTA VI"),

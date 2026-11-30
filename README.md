@@ -24,6 +24,21 @@ What X2Win adds to [Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIct
   ~130 ms a frame of recording on an RTX 3080), and the 32 GB memory switches of PR #394.
 - **Faces move**: `_d16` accesses read integer views in tables (avatarmanz/VIctory-7900XTX#114).
 - **The launcher and setup** (`launcher/`, a Rust program; `scripts/setup.ps1`, `scripts/build-launcher.ps1`).
+- **Two engines, picked for your graphics card** (`launcher/src/engine.rs`):
+  on an NVIDIA card the launcher and `Play GTA VI.exe` play with
+  [trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)
+  (DLSS, frame generation 2x-6x, its own F1 menu); on AMD and other cards, with
+  X2Win's own. The setup asks, then builds VIctory-NVIDIA from source at a tested
+  commit into `engines\victory-nvidia`. **Settings > Engine** overrides the choice;
+  the saves are shared and copied aside each time the engine changes.
+- **Performance mode** (`VICTORY_LOD_SCALE`, `scripts/quality.ps1`): patches the
+  title's draw distance. Experimental: it does not lower the draw count yet.
+
+How fast it is depends far more on the CPU than on the graphics card. On an RTX
+5070 Ti laptop with a Ryzen AI 9 365 and 32 GB of RAM, VIctory-NVIDIA renders
+about 9-10 frames a second in the opening (about 38 shown with 4x frame
+generation); the submitting CPU thread is the limit there. Frame generation
+makes motion look smoother, but the game doesn't respond any faster.
 
 ---
 

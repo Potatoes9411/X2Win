@@ -6,7 +6,9 @@
 # 1. checks this PC (64-bit Windows, a CPU with AVX2, Git, Rust, the MSVC build tools)
 #    and offers to install what is missing with winget;
 # 2. asks for the folder of YOUR copy of the game and writes victory.toml;
-# 3. pulls the newest code (unless -NoUpdate), builds the emulator;
+# 3. pulls the newest code (unless -NoUpdate), builds the emulator; on a PC
+#    with an NVIDIA card it also downloads and builds VIctory-NVIDIA (asked
+#    first) into engines\victory-nvidia, which the launcher plays with there;
 # 4. translates every shader ahead of time (a few minutes, once per update);
 # 5. builds X2Win Launcher.exe and Play GTA VI.exe with the game's icon
 #    (made from your own files), puts the launcher on the desktop and both
@@ -106,6 +108,29 @@ Step "Building the emulator (the first time takes 5-15 minutes)"
 cargo build --locked --profile diag -p victory --features diagnostics
 if ($LASTEXITCODE -ne 0) { throw "The build failed: see the messages above." }
 Ok "Built target\diag\victory.exe"
+
+$nvidiaEngineCommit = '63b902fe1720a5188ee79d94a88c8de0470f6349'   # the VIctory-NVIDIA version X2Win was tested with
+if ($pc.Gpu.Vendor -eq 'nvidia') {
+    Step "The NVIDIA engine (VIctory-NVIDIA: the launcher plays with it on NVIDIA cards)"
+    $engine = Join-Path $root 'engines\victory-nvidia'
+    if (-not (Test-Path (Join-Path $engine '.git'))) {
+        if (Ask "Download VIctory-NVIDIA's source (open source, GPL-3.0) and build it (5-15 minutes)?") {
+            git clone https://github.com/trustno1-coder/VIctory-NVIDIA $engine
+            if ($LASTEXITCODE -ne 0) { Warn "Could not download it (the project may be gone): the launcher plays with X2Win's own." }
+        }
+    }
+    if (Test-Path (Join-Path $engine '.git')) {
+        if ((git -C $engine rev-parse HEAD) -ne $nvidiaEngineCommit) {
+            git -C $engine fetch --quiet origin
+            git -C $engine checkout --quiet $nvidiaEngineCommit
+            if ($LASTEXITCODE -ne 0) { Warn "Could not switch it to the tested version; building what is there." }
+        }
+        Push-Location $engine
+        try { cargo build --locked --profile diag -p victory --features diagnostics } finally { Pop-Location }
+        if ($LASTEXITCODE -eq 0) { Ok "Built engines\victory-nvidia: the launcher plays with it here (Settings > Engine changes that)" }
+        else { Warn "VIctory-NVIDIA did not build: the launcher plays with X2Win's own." }
+    }
+}
 
 Step "Translating every shader ahead of time (a few minutes)"
 & (Join-Path $root 'target\diag\victory.exe') shaders $GameDir

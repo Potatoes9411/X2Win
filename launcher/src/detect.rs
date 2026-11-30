@@ -76,6 +76,11 @@ impl Detected {
             .filter_map(|k| k.strip_prefix("VICTORY_PORT_"))
             .map(str::to_lowercase)
             .collect();
-        format!("{tuning}, {profile}, renderer patches: {}", ports.join(", "))
+        let quality = match self.auto("Quality") {
+            "performance" => "Performance graphics (fewer draws)",
+            "balanced" => "Balanced graphics",
+            _ => "Full graphics",
+        };
+        format!("{tuning}, {profile}, {quality}, renderer patches: {}", ports.join(", "))
     }
 }

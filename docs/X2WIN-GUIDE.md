@@ -24,8 +24,9 @@ Your graphics driver should be up to date. Windows 10 needs the DirectX 12
 Agility SDK for this; Windows 11 does not.
 
 **How fast is it?** It is a work in progress. Expect anything from under 5 fps to
-over 20 fps, depending on your PC and the scene. AMD cards are the fastest for
-now; NVIDIA cards with 32 GB of RAM are being improved. With 32 GB, close your
+over 20 fps, depending on your PC and the scene. The CPU matters more than the
+graphics card: a laptop with an RTX 5070 Ti and a Ryzen AI 9 365 renders about
+10 fps in the opening (about 38 shown with frame generation). With 32 GB, close your
 browser, Discord and other programs while you play: when memory runs out the
 game drops to a few fps and the sound stutters.
 
@@ -106,6 +107,31 @@ Open **X2Win Launcher** from the desktop and press **PLAY**.
   - the renderer patches, the pipeline wait and the number of pipeline workers;
   - safe mode, the performance overlay, and keyboard and mouse.
 - **RESET TO RECOMMENDED** puts everything back.
+
+### Two engines: one for NVIDIA, one for AMD
+
+X2Win can play the game with two emulators, and picks one for your graphics card:
+
+- **NVIDIA card:** [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA),
+  made for NVIDIA cards, with DLSS and frame generation. The setup asks to
+  download and build it, into `engines\victory-nvidia`.
+- **AMD, Intel or other card:** X2Win's own, from Belobug's AMD version.
+
+The launcher and **Play GTA VI** make the same choice. To pick one yourself,
+use **Settings > Engine**. Both use the same saves, and the saves are copied to
+`x2win-save-backups` in the save folder each time the engine changes.
+
+With VIctory-NVIDIA, **Settings** shows its own options:
+
+- **DLSS** sharpens the picture, but doesn't raise the frame rate on every PC.
+- **Frame generation** adds in-between frames, so motion looks smoother, but
+  the game doesn't respond any faster. It turns DLSS on.
+- Both need NVIDIA's DLSS files: **GET NVIDIA FILES** downloads them once
+  (about 70 MB, from NVIDIA's own GitHub).
+- In the game, **F1** opens VIctory-NVIDIA's own menu. What you save there wins
+  over the launcher's settings; **CLEAR F1 MENU SETTINGS** undoes that.
+- Settings that only X2Win's own engine has, like graphics quality, FSR,
+  keyboard and mouse and the renderer patches, are hidden.
 
 ### Add it to Steam
 

@@ -83,20 +83,41 @@ impl Settings {
         if !self.get("GameExe").is_empty() && saved.is_file() {
             return Some(saved);
         }
-        let toml = std::fs::read_to_string(root().join("victory.toml")).ok()?;
-        for line in toml.lines() {
-            let line = line.trim().trim_start_matches('\u{feff}');
-            if !line.starts_with("game_dir") {
-                continue;
-            }
-            let value = line.split_once('=')?.1.trim().trim_matches(|c| c == '\'' || c == '"');
-            let exe = Path::new(value).join("game_scarlett_master.exe");
-            if exe.is_file() {
-                return Some(exe);
-            }
-        }
-        None
+        let exe = Path::new(&toml_path("game_dir")?).join("game_scarlett_master.exe");
+        exe.is_file().then_some(exe)
     }
+}
+
+/// Values the launcher keeps for itself in launcher.ini (what it detected,
+/// the engine it last played with): the settings page leaves them alone.
+pub const KEPT: [&str; 3] = ["Vendor", "AutoConsole", "LastEngine"];
+
+/// A `key = 'value'` line of victory.toml here.
+pub fn toml_path(key: &str) -> Option<String> {
+    toml_value(&std::fs::read_to_string(root().join("victory.toml")).ok()?, key)
+}
+
+fn toml_value(text: &str, key: &str) -> Option<String> {
+    for line in text.lines() {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        let Some((k, v)) = line.split_once('=') else { continue };
+        if k.trim() == key {
+            return Some(v.trim().trim_matches(|c| c == '\'' || c == '"').to_owned());
+        }
+    }
+    None
+}
+
+/// Where the saves are: VICTORY_DATA_DIR, else victory.toml's data_dir, else
+/// the emulator's default (%LOCALAPPDATA%\victory\data). Both engines use it.
+pub fn data_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("VICTORY_DATA_DIR") {
+        return PathBuf::from(d);
+    }
+    if let Some(d) = toml_path("data_dir") {
+        return PathBuf::from(d);
+    }
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("victory").join("data")
 }
 
 #[cfg(test)]
@@ -113,6 +134,14 @@ mod tests {
         assert_eq!(back, s);
         assert!(back.custom());
         assert_eq!(back.get("Empty"), "");
+    }
+
+    #[test]
+    fn reads_a_toml_path() {
+        let toml = "[paths]\ngame_dir = 'D:\\My Game'\ndata_dir = \"E:\\saves\"\ncache_dir_extra = 'x'\n";
+        assert_eq!(toml_value(toml, "game_dir").as_deref(), Some("D:\\My Game"));
+        assert_eq!(toml_value(toml, "data_dir").as_deref(), Some("E:\\saves"));
+        assert_eq!(toml_value(toml, "cache_dir"), None);
     }
 
     #[test]
