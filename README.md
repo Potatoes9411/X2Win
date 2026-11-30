@@ -7,10 +7,6 @@ own console: this repository contains no game files, and none are shared.
 
 **[Step-by-step guide: from nothing to playing, in your Steam library](docs/X2WIN-GUIDE.md)**
 
-[![Setup tutorial video (3:48): click to watch](docs/images/tutorial-thumb.jpg)](https://drive.google.com/file/d/1g8cK9CI7FCeJdaASDHW4qaJzOMAmCdkc/view?usp=sharing)
-
-*Setup tutorial video (3:48, opens on Google Drive).*
-
 You need Git first: <https://git-scm.com/download/win>. Then, in PowerShell:
 
 ```powershell
