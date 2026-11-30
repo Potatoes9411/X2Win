@@ -7,14 +7,15 @@ own console: this repository contains no game files, and none are shared.
 
 **[Step-by-step guide: from nothing to playing, in your Steam library](docs/X2WIN-GUIDE.md)**
 
+You need Git first: <https://git-scm.com/download/win>. Then, in PowerShell:
+
 ```powershell
 git clone https://github.com/Potatoes9411/X2Win
 cd X2Win
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
 
-The setup checks your PC (and offers to install Git, Rust and the C++ build
-tools), asks for your game folder, builds everything, translates the shaders and
+The setup checks your PC (and offers to install Rust and the C++ build tools), asks for your game folder, builds everything, translates the shaders and
 puts **X2Win Launcher** on your desktop.
 
 ## The launcher
@@ -187,6 +188,8 @@ What is known to be wrong:
 You need Windows 10/11 x64, a CPU with AVX2, a Direct3D 12 GPU with shader
 model 6.6 and mesh shaders, Rust (the toolchain is pinned), the MSVC build
 tools, and your own dump of the title.
+
+You need Git first: <https://git-scm.com/download/win>. Then, in PowerShell:
 
 ```powershell
 git clone https://github.com/Potatoes9411/X2Win
