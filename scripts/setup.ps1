@@ -110,18 +110,32 @@ if ($LASTEXITCODE -ne 0) { throw "The build failed: see the messages above." }
 Ok "Built target\diag\victory.exe"
 
 $nvidiaEngineCommit = '63b902fe1720a5188ee79d94a88c8de0470f6349'   # the VIctory-NVIDIA version X2Win was tested with
+# Where its source comes from: the original first, then X2Win's copy in case the original is taken down.
+$nvidiaEngineSources = @('https://github.com/trustno1-coder/VIctory-NVIDIA', 'https://github.com/X2Win-scarlett/VIctory-NVIDIA')
 if ($pc.Gpu.Vendor -eq 'nvidia') {
     Step "The NVIDIA engine (VIctory-NVIDIA: the launcher plays with it on NVIDIA cards)"
     $engine = Join-Path $root 'engines\victory-nvidia'
+    # A deleted GitHub repo asks for a sign-in instead of saying it is gone: never ask, just fail and try the next.
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $noLogin = @('-c', 'credential.helper=', '-c', 'credential.interactive=never')
     if (-not (Test-Path (Join-Path $engine '.git'))) {
         if (Ask "Download VIctory-NVIDIA's source (open source, GPL-3.0) and build it (5-15 minutes)?") {
-            git clone https://github.com/trustno1-coder/VIctory-NVIDIA $engine
-            if ($LASTEXITCODE -ne 0) { Warn "Could not download it (the project may be gone): the launcher plays with X2Win's own." }
+            foreach ($src in $nvidiaEngineSources) {
+                git @noLogin clone $src $engine
+                if ($LASTEXITCODE -eq 0) { break }
+                if (Test-Path $engine) { Remove-Item -Recurse -Force $engine }
+                Warn "Could not download it from $src; trying the next place."
+            }
+            if (-not (Test-Path (Join-Path $engine '.git'))) { Warn "Could not download it anywhere: the launcher plays with X2Win's own." }
         }
     }
     if (Test-Path (Join-Path $engine '.git')) {
         if ((git -C $engine rev-parse HEAD) -ne $nvidiaEngineCommit) {
-            git -C $engine fetch --quiet origin
+            # the tested version, from whichever place still has it
+            foreach ($src in @('origin') + $nvidiaEngineSources) {
+                git @noLogin -C $engine fetch --quiet $src $nvidiaEngineCommit 2>$null
+                if ($LASTEXITCODE -eq 0) { break }
+            }
             git -C $engine checkout --quiet $nvidiaEngineCommit
             if ($LASTEXITCODE -ne 0) { Warn "Could not switch it to the tested version; building what is there." }
         }
