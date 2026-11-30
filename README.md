@@ -1,5 +1,10 @@
 # X2Win: GTA VI (Xbox Series version) on PC
 
+X2Win runs **your own copy** of GTA VI's Xbox Series version on Windows, with a
+launcher that picks the right emulator and settings for your PC, adds the game to
+Steam and pins it to your taskbar. You need your own copy of the game, from your
+own console: this repository contains no game files, and none are shared.
+
 **[Step-by-step guide: from nothing to playing, in your Steam library](docs/X2WIN-GUIDE.md)**
 
 ```powershell
@@ -8,41 +13,91 @@ cd X2Win
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
 
-The setup checks your PC, builds everything, and puts **X2Win Launcher** on your
-desktop: a launcher (Rust, egui) with automatic or custom settings, a button that
-adds the game to Steam with artwork, and one that pins it to the taskbar (with
-the Windows 11 pin prompt), Start or the desktop. It also builds `Play GTA VI.exe`, which starts the
-game directly. The icon and artwork are made from **your own copy** of the game.
-This repository contains no game files.
+The setup checks your PC (and offers to install Git, Rust and the C++ build
+tools), asks for your game folder, builds everything, translates the shaders and
+puts **X2Win Launcher** on your desktop.
 
-What X2Win adds to [Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)
-(the fork it follows, described below):
+## The launcher
+
+![The X2Win Launcher's home screen](docs/images/launcher-home.png)
+
+- **PLAY** starts the game with the engine and settings for your PC. The panel at
+  the bottom shows what was detected (graphics card, RAM) and which engine plays.
+- **Play GTA VI.exe**, built beside it, starts the game straight away with the
+  saved settings, without the menu: for Steam, the taskbar or a desktop shortcut.
+- **SETUP & UPDATE** gets the newest version and rebuilds; **OPEN LOGS** opens the
+  log folder when something goes wrong.
+
+### Two engines, picked for your graphics card
+
+![Settings: mode and engine](docs/images/launcher-settings.png)
+
+- **NVIDIA cards:** [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)
+  by trustno1-coder, with DLSS, frame generation (2x to 6x on RTX 40 and 50
+  cards) and its own in-game F1 menu. The setup asks, then builds it from source,
+  at a tested version, into `engines\victory-nvidia`.
+- **AMD, Intel and other cards:** X2Win's own engine, from
+  [Belobug's AMD version](https://github.com/Belobug/VIctory-Belobug-AMD) with
+  the fixes described below.
+- **Settings > Engine** chooses one yourself. Both engines use the same saves,
+  and the saves are copied aside each time the engine changes.
+
+### Settings
+
+![Settings: VIctory-NVIDIA, game and picture](docs/images/launcher-settings-more.png)
+
+- **Automatic** (the default) picks the settings measured for your graphics card
+  and RAM. **Custom** lets you change everything; each change is saved at once.
+- With VIctory-NVIDIA: DLSS, frame generation, **GET NVIDIA FILES** (NVIDIA's
+  DLSS files, about 70 MB, once) and **CLEAR F1 MENU SETTINGS**.
+- With X2Win's own engine: graphics quality, console profile (Series X or S),
+  brightness, output resolution, FSR, ray tracing, the graphics card, shader
+  workers, keyboard and mouse, and the renderer patches.
+
+### Add to Steam, pin to the taskbar
+
+| | |
+|---|---|
+| ![Add to Steam](docs/images/launcher-steam.png) | ![Pin and shortcuts](docs/images/launcher-pin.png) |
+
+- **ADD TO STEAM** adds the game, or the launcher, to your Steam library with a
+  cover, banner, background and icon made from your own game files (no account
+  or key needed; SteamGridDB community art is optional).
+- **PIN & SHORTCUTS** pins **Play GTA VI** or the launcher to the taskbar (with
+  Windows 11's own prompt), the Start menu or the desktop.
+
+## How fast it is
+
+It is a work in progress. The CPU matters more than the graphics card: the
+thread that sends the game's work to the card is usually the limit. On an RTX
+5070 Ti laptop with a Ryzen AI 9 365 and 32 GB of RAM, VIctory-NVIDIA renders
+about 10 frames a second in the opening, about 38 shown with 4x frame
+generation. Frame generation makes motion smoother, but the game doesn't respond
+any faster. 32 GB of RAM is the minimum; close other programs while playing.
+
+## What X2Win changes in the engine
+
+On top of [Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)
+(described below):
 
 - **Settings for each PC** (`scripts/detect.ps1`): finds the graphics card and RAM and
   picks the switches measured for them (NVIDIA on 32 GB: issue #346 there).
 - **NVIDIA speed fix**: copies of views' own bytes reused (`shadow::exact`, ~2,400 to
   ~130 ms a frame of recording on an RTX 3080), and the 32 GB memory switches of PR #394.
+- **Fewer glitches and stalls**: fixes for stretched triangles and for stalls while driving.
 - **Faces move**: `_d16` accesses read integer views in tables (avatarmanz/VIctory-7900XTX#114).
-- **The launcher and setup** (`launcher/`, a Rust program; `scripts/setup.ps1`, `scripts/build-launcher.ps1`).
-- **Two engines, picked for your graphics card** (`launcher/src/engine.rs`):
-  on an NVIDIA card the launcher and `Play GTA VI.exe` play with
-  [trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)
-  (DLSS, frame generation 2x-6x, its own F1 menu); on AMD and other cards, with
-  X2Win's own. The setup asks, then builds VIctory-NVIDIA from source at a tested
-  commit into `engines\victory-nvidia`. **Settings > Engine** overrides the choice;
-  the saves are shared and copied aside each time the engine changes.
 - **Performance mode** (`VICTORY_LOD_SCALE`, `scripts/quality.ps1`): patches the
   title's draw distance. Experimental: it does not lower the draw count yet.
-
-How fast it is depends far more on the CPU than on the graphics card. On an RTX
-5070 Ti laptop with a Ryzen AI 9 365 and 32 GB of RAM, VIctory-NVIDIA renders
-about 9-10 frames a second in the opening (about 38 shown with 4x frame
-generation); the submitting CPU thread is the limit there. Frame generation
-makes motion look smoother, but the game doesn't respond any faster.
+- **The launcher and setup**: `launcher/` (Rust, egui), `scripts/setup.ps1`,
+  `scripts/build-launcher.ps1`. `X2Win Launcher.exe --screenshots <folder>` saves
+  the pictures above.
 
 ---
 
-# VIctory on an RX 7900 XTX
+# The engine: VIctory on an RX 7900 XTX (from upstream)
+
+The rest of this page is the description of the engine X2Win builds on, from
+the forks it follows. The launcher does all of the steps below for you.
 
 A fork of [VIctory](https://github.com/Marvisak/VIctory), a compatibility layer
 that runs an Xbox Series title natively on Windows from files the user supplies.
@@ -134,8 +189,8 @@ model 6.6 and mesh shaders, Rust (the toolchain is pinned), the MSVC build
 tools, and your own dump of the title.
 
 ```powershell
-git clone https://github.com/avatarmanz/VIctory-7900XTX
-cd VIctory-7900XTX
+git clone https://github.com/Potatoes9411/X2Win
+cd X2Win
 copy victory.example.toml victory.toml      # then set your paths, outside this folder
 cargo build --locked --profile diag -p victory --features diagnostics
 scripts\play.ps1 -Exe <path of your copy's executable>
@@ -220,6 +275,9 @@ commits taken from elsewhere name the commit and its author.
   cube gradients, sparse textures.
 - **[Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)**:
   the ambient light idea, pipeline workers, and work by romainhedouin.
+- **[trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)**,
+  on readmet3xt-lab's foxhound: the NVIDIA engine the launcher plays with on
+  NVIDIA cards (built from its own source; none of its code is in this tree).
 - **[FQY55kai/ZJOU-VICTORY](https://github.com/FQY55kai/ZJOU-VICTORY)**.
 - **[myokex/victory-amd](https://github.com/myokex/victory-amd)**: the guard over
   every view of a page (with Spexivus, joroyt and tightfall), and Joshua Odom's

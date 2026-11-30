@@ -548,10 +548,34 @@ pub struct App {
     pin: Option<PinDialog>,
     pin_tx: Sender<String>,
     pin_rx: Receiver<String>,
+    /// `--screenshots <folder>`: pictures of the pages for the README.
+    shots: Option<Shots>,
+    /// The settings page's scroll position, held while a picture is taken.
+    scroll: Option<f32>,
 }
 
+/// The README's pictures: each page drawn with default settings and a sample game path,
+/// saved as PNG files, then the window closes. Nothing is saved to launcher.ini.
+struct Shots {
+    dir: std::path::PathBuf,
+    step: usize,
+    frames: u32,
+    waiting: Arc<std::sync::atomic::AtomicBool>,
+}
+
+const SHOTS: [&str; 5] = ["home", "settings", "settings-more", "steam", "pin"];
+
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> App {
+    pub fn new(cc: &eframe::CreationContext<'_>, shots: Option<std::path::PathBuf>) -> App {
+        let mut app = App::open(cc, shots.is_none());
+        if let Some(dir) = shots {
+            app.settings = Settings::default();
+            app.shots = Some(Shots { dir, step: 0, frames: 0, waiting: Default::default() });
+        }
+        app
+    }
+
+    fn open(cc: &eframe::CreationContext<'_>, shortcuts: bool) -> App {
         style(&cc.egui_ctx);
         let (tx, rx) = channel();
         let ctx = cc.egui_ctx.clone();
@@ -562,7 +586,9 @@ impl App {
         let (steam_tx, steam_rx) = channel();
         let (pin_tx, pin_rx) = channel();
         // Start menu shortcuts with the programs' app ids (the taskbar prompt needs them).
-        std::thread::spawn(pin::start_shortcuts);
+        if shortcuts {
+            std::thread::spawn(pin::start_shortcuts);
+        }
         App {
             page: Page::Home,
             detected: None,
@@ -581,7 +607,66 @@ impl App {
             pin: None,
             pin_tx,
             pin_rx,
+            shots: None,
+            scroll: None,
         }
+    }
+
+    /// One step of `--screenshots`: sets up the page, lets it settle for a
+    /// few frames, then asks for a picture of it.
+    fn shoot(&mut self, ctx: &egui::Context) {
+        use std::sync::atomic::Ordering;
+        let Some(s) = &self.shots else { return };
+        ctx.request_repaint();
+        if self.detected.is_none() || s.waiting.load(Ordering::SeqCst) {
+            return;
+        }
+        let step = s.step;
+        if step == SHOTS.len() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        self.page = if step == 1 || step == 2 { Page::Settings } else { Page::Home };
+        self.scroll = match step {
+            1 => Some(0.0),
+            2 => Some(400.0),
+            _ => None,
+        };
+        if step == 3 && self.steam.is_none() {
+            self.steam = Some(SteamDialog {
+                direct: true,
+                online: false,
+                log: "Steam has to be closed while the game is added; it is started again after.".to_owned(),
+                busy: false,
+                confirm_close: false,
+            });
+        }
+        if step == 4 {
+            self.steam = None;
+            if self.pin.is_none() {
+                self.pin = Some(PinDialog { which: 0, log: "Choose a program, then where to put it.".to_owned(), busy: false });
+            }
+        }
+        let Some(s) = &mut self.shots else { return };
+        s.frames += 1;
+        if s.frames < 20 {
+            return;
+        }
+        s.frames = 0;
+        s.step += 1;
+        let path = s.dir.join(format!("launcher-{}.png", SHOTS[step]));
+        let waiting = s.waiting.clone();
+        waiting.store(true, Ordering::SeqCst);
+        let repaint = ctx.clone();
+        ctx.request_screenshot(move |image| {
+            let [w, h] = image.size;
+            let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+            if let Err(e) = image::save_buffer(&path, &bytes, w as u32, h as u32, image::ExtendedColorType::Rgba8) {
+                eprintln!("{}: {e}", path.display());
+            }
+            waiting.store(false, Ordering::SeqCst);
+            repaint.request_repaint();
+        });
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
@@ -591,10 +676,14 @@ impl App {
                 let before = self.settings.clone();
                 self.settings.set("Vendor", d.vendor.as_str());
                 self.settings.set("AutoConsole", d.auto("Console"));
-                if self.settings != before {
+                if self.settings != before && self.shots.is_none() {
                     let _ = self.settings.save();
                 }
-                self.form = Some(Form::load(&self.settings, &d));
+                let mut form = Form::load(&self.settings, &d);
+                if self.shots.is_some() {
+                    form.game_path = r"D:\Games\GTA VI\game_scarlett_master.exe".to_owned();
+                }
+                self.form = Some(form);
                 self.detected = Some(d);
                 self.detect_rx = None;
             }
@@ -834,7 +923,11 @@ impl App {
         let (installed, files, menu) = (engine::nvidia_installed(), engine::nvidia_files(), engine::menu_file().is_file());
         let mut message: Option<String> = None;
 
-        egui::ScrollArea::vertical().auto_shrink(false).show(&mut ui, |ui| {
+        let mut scroll = egui::ScrollArea::vertical().auto_shrink(false);
+        if let Some(y) = self.scroll {
+            scroll = scroll.vertical_scroll_offset(y);
+        }
+        scroll.show(&mut ui, |ui| {
             ui.set_width(ui.available_width() - 14.0);
             card(ui, "MODE", |ui| {
                 row(
@@ -1318,5 +1411,6 @@ impl eframe::App for App {
         if self.pin.is_some() {
             self.pin_dialog(ui, rect);
         }
+        self.shoot(&ctx);
     }
 }

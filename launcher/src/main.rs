@@ -69,8 +69,14 @@ fn main() {
     if let Some(icon) = icon {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
-    let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
-    if let Err(e) = eframe::run_native("X2Win Launcher", options, Box::new(|cc| Ok(Box::new(ui::App::new(cc))))) {
+    // --screenshots <folder>: the README's pictures, drawn off the screen.
+    let args: Vec<String> = std::env::args().collect();
+    let shots = args.iter().position(|a| a == "--screenshots").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    if shots.is_some() {
+        viewport = viewport.with_position([-4000.0, 0.0]).with_taskbar(false);
+    }
+    let options = eframe::NativeOptions { viewport, centered: shots.is_none(), ..Default::default() };
+    if let Err(e) = eframe::run_native("X2Win Launcher", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, shots))))) {
         message_box(&format!("The launcher could not open its window: {e}"), "X2Win Launcher");
     }
 }
