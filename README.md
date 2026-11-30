@@ -7,6 +7,10 @@ own console: this repository contains no game files, and none are shared.
 
 **[Step-by-step guide: from nothing to playing, in your Steam library](docs/X2WIN-GUIDE.md)**
 
+[![Setup tutorial video (3:48): click to watch](docs/images/tutorial-thumb.jpg)](https://drive.proton.me/urls/HS0GJK138R#9Y2b9DNey5Qh)
+
+*Setup tutorial video (3:48, opens on Proton Drive).*
+
 You need Git first: <https://git-scm.com/download/win>. Then, in PowerShell:
 
 ```powershell
