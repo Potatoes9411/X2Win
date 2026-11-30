@@ -34,12 +34,17 @@ puts **X2Win Launcher** on your desktop.
 ![Settings: mode and engine](docs/images/launcher-settings.png)
 
 - **NVIDIA cards:** [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)
-  by trustno1-coder, with DLSS, frame generation (2x to 6x on RTX 40 and 50
-  cards) and its own in-game F1 menu. The setup asks, then builds it from source,
-  at a tested version, into `engines\victory-nvidia`.
-- **AMD, Intel and other cards:** X2Win's own engine, from
-  [Belobug's AMD version](https://github.com/Belobug/VIctory-Belobug-AMD) with
-  the fixes described below.
+  by trustno1-coder, **used unchanged**: DLSS, frame generation (2x to 6x on RTX
+  40 and 50 cards) and its own in-game F1 menu are all its work. What X2Win adds
+  is everything around it: the setup downloads it and builds it from source at a
+  tested version into `engines\victory-nvidia`, the launcher picks it for NVIDIA
+  cards, gets NVIDIA's DLSS files in one click, sets frame generation, and shares
+  your saves with the other engine. (If the original repo ever goes away, the
+  setup uses an unchanged copy at
+  [X2Win-scarlett/VIctory-NVIDIA](https://github.com/X2Win-scarlett/VIctory-NVIDIA).)
+- **AMD, Intel and other cards:** X2Win's own engine:
+  [Belobug's AMD version](https://github.com/Belobug/VIctory-Belobug-AMD),
+  heavily changed (see [What X2Win changes in its engine](#what-x2win-changes-in-its-engine)).
 - **Settings > Engine** chooses one yourself. Both engines use the same saves,
   and the saves are copied aside each time the engine changes.
 
@@ -76,23 +81,33 @@ about 10 frames a second in the opening, about 38 shown with 4x frame
 generation. Frame generation makes motion smoother, but the game doesn't respond
 any faster. 32 GB of RAM is the minimum; close other programs while playing.
 
-## What X2Win changes in the engine
+## What X2Win changes in its engine
 
-On top of [Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)
-(described below):
+X2Win's own engine is Belobug's [VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)
+(described below; it already carries pull requests from many people), with these
+changes on top. VIctory-NVIDIA is not changed.
+
+Made for X2Win:
 
 - **Settings for each PC** (`scripts/detect.ps1`): finds the graphics card and RAM and
-  picks the switches measured for them (NVIDIA on 32 GB: issue #346 there).
-- **NVIDIA speed fix**: copies of views' own bytes reused (`shadow::exact`, ~2,400 to
-  ~130 ms a frame of recording on an RTX 3080), and the 32 GB memory switches of PR #394.
-- **Fewer glitches and stalls**: fixes for stretched triangles and for stalls while driving.
-- **Faces move**: `_d16` accesses read integer views in tables (avatarmanz/VIctory-7900XTX#114).
+  picks the switches measured for them, including the Series S profile for PCs
+  with 32 GB of RAM (NVIDIA on 32 GB: issue #346 there).
+- **NVIDIA speed fix** (`shadow::exact`): copies of views' own bytes are reused and
+  made outside the lock: about 2,400 down to about 130 ms a frame of recording on
+  an RTX 3080.
+- **Fewer glitches and stalls**: fixes in the shadow copies and draws for
+  stretched triangles and for stalls while driving.
 - **Performance mode** (`VICTORY_LOD_SCALE`, `scripts/quality.ps1`): patches the
   title's draw distance. Experimental: it does not lower the draw count yet.
 - **The launcher and setup**: `launcher/` (Rust, egui), `scripts/setup.ps1`,
   `scripts/build-launcher.ps1`. `X2Win Launcher.exe --screenshots <folder>` saves
   the pictures above.
 
+Brought in from other forks and pull requests:
+
+- **Memory switches for 32 GB PCs** (JFIREonFIRE, PR #394 there), all off by default.
+- **Faces move**: `_d16` accesses read integer views in tables (from
+  avatarmanz/VIctory-7900XTX#114).
 ---
 
 # The engine: VIctory on an RX 7900 XTX (from upstream)
