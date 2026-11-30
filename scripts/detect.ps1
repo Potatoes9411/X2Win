@@ -43,7 +43,8 @@ function Get-PcInfo {
     }
 }
 
-# Settings for $pc: a hashtable of VICTORY_* values plus 'Console'.
+# Settings for $pc: a hashtable of VICTORY_* values plus 'Console' and 'Quality'
+# (the game's own graphics level, scripts\quality.ps1).
 function Get-AutoSettings($pc) {
     $s = @{}
     $vendor = if ($pc.Gpu) { $pc.Gpu.Vendor } else { 'other' }
@@ -76,6 +77,11 @@ function Get-AutoSettings($pc) {
     } else {
         $s.Console = 'series-x'
     }
+    # The game's detail distance (scripts\quality.ps1: VICTORY_LOD_SCALE=0.5 at
+    # performance): fewer draws where a full city frame is too much, NVIDIA
+    # cards and PCs under 48 GB. In run 20261126-235733 the frame time
+    # followed the draws (4,500 a frame: 120 ms; 10,000: 225 ms).
+    $s.Quality = if ($vendor -eq 'nvidia' -or $pc.RamGB -lt 48) { 'performance' } else { 'full' }
     $s
 }
 

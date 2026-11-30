@@ -5663,9 +5663,14 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
 /// miss (Belobug/VIctory-Belobug-AMD#346: the recording threads at 2,377 ms
 /// a frame on an RTX 3080). Here the scan is throttled, buffers are made
 /// outside the lock, and copies let go are reused by power-of-two size after
-/// four frames (two idle, two in quarantine, so the card has finished with
-/// them); a reused copy has every page marked not copied (`Shadow::new`), so
-/// it is refreshed whole, and the bytes past its new length are zeroed.
+/// four frames (two idle, two in quarantine) and once every submission that
+/// may have named them has finished, with the lag [`crate::host::retire`]
+/// gives what it drops (`crate::host::retired_by`; frames alone say nothing
+/// of the card); a reused copy has every page marked not copied
+/// (`Shadow::new`), so it is refreshed whole, and all its bytes are zeroed
+/// first, so that until then it reads as a new buffer does, not as the view
+/// it was before (another view's constants for a frame: geometry stretched
+/// across the screen). `VICTORY_EXACT_REUSE=0`: none is reused.
 /// Code by ToolxMaster in #346.
 struct ExactCache {
     tick: u64,
@@ -5673,8 +5678,8 @@ struct ExactCache {
     /// `(shadow, last_used_frame)`.
     map: BTreeMap<(u64, u64), (Arc<Shadow>, u64)>,
     /// Evicted buffers waiting for in-flight GPU frames to retire before reuse:
-    /// `(evicted_frame, bucket_bytes, buffer, data_addr, old_len)`.
-    quarantine: std::collections::VecDeque<(u64, u64, ID3D12Resource, usize, u64)>,
+    /// `(evicted_frame, retire_ticket, bucket_bytes, buffer, data_addr, old_len)`.
+    quarantine: std::collections::VecDeque<(u64, u64, u64, ID3D12Resource, usize, u64)>,
     /// Ready-to-reuse buffers keyed by bucket bytes: `(buffer, data_addr, old_len)`.
     pool: BTreeMap<u64, Vec<(ID3D12Resource, usize, u64)>>,
     /// Total bytes held in `quarantine` + `pool`.
@@ -5695,6 +5700,36 @@ impl ExactCache {
 }
 
 static EXACT: Mutex<ExactCache> = Mutex::new(ExactCache::new());
+
+/// Whether copies of views' own bytes let go are reused ([`ExactCache`]; on
+/// by default, `VICTORY_EXACT_REUSE=0`: each is made new, the old one
+/// dropped, as before the pool).
+fn exact_reuse() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_EXACT_REUSE").is_none_or(|v| v != "0"))
+}
+
+/// Whether `shadow` is the copy of a view's own bytes [`exact`] hands out
+/// for its span now (diagnostics).
+#[cfg(feature = "diagnostics")]
+pub(crate) fn is_exact(shadow: &Arc<Shadow>) -> bool {
+    let cache = EXACT.lock().unwrap_or_else(|e| e.into_inner());
+    cache.map.get(&shadow.span()).is_some_and(|(s, _)| Arc::ptr_eq(s, shadow))
+}
+
+/// Whether a buffer let go at `evicted_frame` under `ticket` may be reused at
+/// `now_frame`, `buried` saying whether the submissions up to the ticket have
+/// finished with their lag ([`crate::host::retired_by`]).
+fn graduates(evicted_frame: u64, now_frame: u64, buried: bool, quarantine_frames: u64) -> bool {
+    buried && now_frame >= evicted_frame.saturating_add(quarantine_frames)
+}
+
+/// The bytes of a reused copy's buffer to zero: all that its last view held
+/// and all that the new one will, so that it reads as a new buffer does
+/// until its refresh (bytes past both were zero already).
+fn reused_zeroed(old_len: u64, len: u64, width: u64) -> usize {
+    old_len.max(len).min(width) as usize
+}
 
 /// Since the last frame line: askings for such copies, newly allocated copies,
 /// and copies satisfied by recycling a pooled buffer.
@@ -5725,11 +5760,11 @@ pub(crate) fn exact(address: u64, len: u64) -> Option<Arc<Shadow>> {
             return Some(shadow.clone());
         }
         // Graduate quarantined buffers whose GPU flights have retired.
-        while let Some(&(evicted_frame, ..)) = cache.quarantine.front() {
-            if now_frame < evicted_frame.saturating_add(QUARANTINE_FRAMES) {
+        while let Some(&(evicted_frame, ticket, ..)) = cache.quarantine.front() {
+            if !graduates(evicted_frame, now_frame, crate::host::retired_by(ticket), QUARANTINE_FRAMES) {
                 break;
             }
-            if let Some((_, bucket, buf, data_addr, old_len)) = cache.quarantine.pop_front() {
+            if let Some((_, _, bucket, buf, data_addr, old_len)) = cache.quarantine.pop_front() {
                 cache.pool.entry(bucket).or_default().push((buf, data_addr, old_len));
             }
         }
@@ -5748,8 +5783,9 @@ pub(crate) fn exact(address: u64, len: u64) -> Option<Arc<Shadow>> {
                 if let Some((shadow, _)) = cache.map.remove(&key) {
                     let bucket = shadow.width();
                     let old_len = shadow.len;
-                    if cache.pool_bytes.saturating_add(bucket) <= pool_limit {
-                        let recycled = (now_frame, bucket, shadow.buffer.clone(), shadow.data as usize, old_len);
+                    if exact_reuse() && cache.pool_bytes.saturating_add(bucket) <= pool_limit {
+                        let ticket = crate::host::retire_ticket();
+                        let recycled = (now_frame, ticket, bucket, shadow.buffer.clone(), shadow.data as usize, old_len);
                         drop(shadow);
                         cache.quarantine.push_back(recycled);
                         cache.pool_bytes += bucket;
@@ -5768,16 +5804,16 @@ pub(crate) fn exact(address: u64, len: u64) -> Option<Arc<Shadow>> {
             None
         }
     };
-    drop(to_drop);
+    // As the sweep lets go of windows: dropped once the submissions that
+    // may name them have finished.
+    for shadow in to_drop {
+        crate::host::retire(shadow);
+    }
 
     if let Some((buffer, data_addr, old_len)) = pooled {
         let data = data_addr as *mut u8;
-        if old_len > len {
-            let clear_from = len as usize;
-            let clear_bytes = (old_len - len) as usize;
-            // SAFETY: buffer is mapped for `alloc_size >= old_len > len` and retired from GPU.
-            unsafe { std::ptr::write_bytes(data.add(clear_from), 0, clear_bytes) };
-        }
+        // SAFETY: the buffer is mapped for `alloc_size` bytes and retired from the card.
+        unsafe { std::ptr::write_bytes(data, 0, reused_zeroed(old_len, len, alloc_size)) };
         // SAFETY: a live buffer recycled after multi-frame GPU quarantine.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
         let shadow = Arc::new(Shadow::new(buffer, data, gpu, address, len));
@@ -5812,7 +5848,8 @@ pub(crate) fn exact(address: u64, len: u64) -> Option<Arc<Shadow>> {
             *last_frame = now_frame;
             existing.used.store(crate::host::moment(), Ordering::Relaxed);
             let out = existing.clone();
-            if cache.pool_bytes.saturating_add(alloc_size) <= pool_limit {
+            // (Never seen by the card: no quarantine.)
+            if exact_reuse() && cache.pool_bytes.saturating_add(alloc_size) <= pool_limit {
                 let recycled = (shadow.buffer.clone(), shadow.data as usize, 0);
                 drop(shadow);
                 cache.pool.entry(alloc_size).or_default().push(recycled);
@@ -6050,4 +6087,35 @@ pub(crate) fn near(va: u64) -> String {
         ));
     }
     text
+}
+
+#[cfg(test)]
+mod exact_tests {
+    use super::{graduates, reused_zeroed};
+
+    /// A copy let go is reused only after its frames in quarantine and once
+    /// the submissions that may name it have finished, whichever is later.
+    #[test]
+    fn a_copy_let_go_waits_for_frames_and_submissions() {
+        assert!(!graduates(10, 11, true, 2), "one frame of two");
+        assert!(graduates(10, 12, true, 2));
+        assert!(!graduates(10, 100, false, 2), "the card may still read it");
+        assert!(!graduates(u64::MAX - 1, u64::MAX - 1, true, 2));
+    }
+
+    /// A reused copy reads zeros, as a new buffer does, until its refresh:
+    /// every byte its last view held and its new one will hold.
+    #[test]
+    fn a_reused_copy_is_zeroed_whole() {
+        assert_eq!(reused_zeroed(0x220, 0xb0, 64 << 10), 0x220);
+        assert_eq!(reused_zeroed(0xb0, 0x220, 64 << 10), 0x220);
+        assert_eq!(reused_zeroed(0, 0x40, 64 << 10), 0x40);
+        assert_eq!(reused_zeroed(1 << 20, 1 << 20, 64 << 10), 64 << 10, "never past the buffer");
+        // On a buffer: what is left of the old view is gone.
+        let mut data = vec![0xabu8; 64 << 10];
+        data[0x220..].fill(0);
+        let n = reused_zeroed(0x220, 0xb0, data.len() as u64);
+        data[..n].fill(0);
+        assert!(data.iter().all(|&b| b == 0));
+    }
 }

@@ -4,12 +4,15 @@
 # -RayTracing   the title's own ray-traced indirect light: lit interiors, about a third slower
 # -Fsr4K        PC FidelityFX at 3840x2160 (quality, balanced or performance): FSR 4.1.2 where AMD's SDK offers it for the card, FSR 3.1 otherwise
 # -Console      auto (the default: series-s under 48 GB of RAM), series-x (sharper) or series-s (1080p, less memory)
+# -Quality      the game's detail distance (scripts\quality.ps1): auto (the default: performance on NVIDIA or
+#               under 48 GB of RAM, else full), full, balanced (VICTORY_LOD_SCALE=0.75) or performance
+#               (VICTORY_LOD_SCALE=0.5: closer detail distance, fewer draws a frame)
 # -Tuning       auto (the default): settings for this PC's card and RAM (scripts\detect.ps1); none: the fork's own
 # -Build        target\diag (the default, the build all measurements are of) or target\release
 #               Light DRED is requested by default for diag and requires --features diagnostics.
 # -More         other settings: -More @{VICTORY_PANEL='1'}
 # -SettingsFile the launcher's settings (launcher.ini: GameExe=, Console=, Tuning=, RayTracing=1, Safe=1,
-#               Fsr4K=, Build=, and VICTORY_*= lines); parameters given here win over it
+#               Fsr4K=, Build=, Quality=, and VICTORY_*= lines); parameters given here win over it
 # -Log          the run's log to this file instead of the window
 # Run it from a normal window, not as administrator: the driver then keeps its shader cache elsewhere.
 param(
@@ -18,6 +21,7 @@ param(
     [switch]$RayTracing,
     [ValidateSet('quality', 'balanced', 'performance')][string]$Fsr4K,
     [ValidateSet('auto', 'series-x', 'series-s')][string]$Console = 'auto',
+    [ValidateSet('auto', 'full', 'balanced', 'performance')][string]$Quality = 'auto',
     [ValidateSet('auto', 'none')][string]$Tuning = 'auto',
     [ValidateSet('diag', 'release')][string]$Build = 'diag',
     [hashtable]$More = @{},
@@ -31,6 +35,7 @@ if ($SettingsFile -and (Test-Path $SettingsFile)) {
     }
     if (-not $Exe -and $file.GameExe) { $Exe = $file.GameExe }
     if (-not $PSBoundParameters.ContainsKey('Console') -and $file.Console) { $Console = $file.Console }
+    if (-not $PSBoundParameters.ContainsKey('Quality') -and $file.Quality) { $Quality = $file.Quality }
     if (-not $PSBoundParameters.ContainsKey('Tuning') -and $file.Tuning) { $Tuning = $file.Tuning }
     if (-not $PSBoundParameters.ContainsKey('Build') -and $file.Build) { $Build = $file.Build }
     if (-not $Fsr4K -and $file.Fsr4K -and $file.Fsr4K -ne 'off') { $Fsr4K = $file.Fsr4K }
@@ -57,11 +62,21 @@ if ($Fsr4K) { $settings.VICTORY_FSR_4K = $Fsr4K.ToLowerInvariant() }
 $pc = Get-PcInfo
 $auto = Get-AutoSettings $pc
 if ($Console -eq 'auto') { $Console = $auto.Console }
+if ($Quality -eq 'auto') { $Quality = $auto.Quality }
 if ($Tuning -eq 'auto') {
     foreach ($k in $auto.Keys) { if ($k -like 'VICTORY_*') { $settings[$k] = $auto[$k] } }
     Write-Host "This PC: $($pc.Gpu.Name) ($($pc.Gpu.VramGB) GB), $($pc.RamGB) GB of RAM: $($pc.Gpu.Vendor) settings, $Console"
 }
+# The game's detail distance: switches of the level (-More and launcher.ini's VICTORY_* lines win).
+. (Join-Path $PSScriptRoot 'quality.ps1')
+$qualityEnv = Get-GameQualityEnv $Quality
+foreach ($k in $qualityEnv.Keys) { $settings[$k] = $qualityEnv[$k] }
 foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }
+# The emulator refuses FSR 4K outside Series X mode: drop it rather than not start.
+if ($settings.VICTORY_FSR_4K -and $Console -ne 'series-x') {
+    Write-Host "FSR 4K needs the Series X profile ($Console chosen): starting without FSR."
+    $settings.Remove('VICTORY_FSR_4K')
+}
 
 $victory = Join-Path $PSScriptRoot "..\target\$Build\victory.exe"
 if (-not (Test-Path $victory)) { Write-Host "No $victory. Build it first (README.md)."; exit 1 }
@@ -78,6 +93,9 @@ if ($discarded) {
     Write-Host "Discarded inherited values for $($discarded.Name -join ', '). Use -More to pass them explicitly."
 }
 $Exe = (Resolve-Path $Exe).Path
+# Settings files earlier versions lowered get the title's own values back
+# (the console build ignored them); the level went in as switches above.
+Set-GameQuality $Quality
 Push-Location (Join-Path $PSScriptRoot '..')   # victory.toml is looked for here
 try {
     if ($Log) {

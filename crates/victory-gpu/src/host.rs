@@ -623,6 +623,24 @@ pub(crate) fn submissions() -> (u64, u64) {
     (STARTED.load(Ordering::Acquire), FINISHED.load(Ordering::Acquire))
 }
 
+/// The number [`retire`] files an object let go now under: the last
+/// submission that may name it (those queued and not begun included).
+pub(crate) fn retire_ticket() -> u64 {
+    STARTED.load(Ordering::Acquire) + crate::queue::queued()
+}
+
+/// Whether an object let go under `ticket` ([`retire_ticket`]) would have
+/// been dropped by now ([`bury`]: every submission up to it finished, and
+/// [`bury_lag`] more since). For memory reused in place of being dropped
+/// (`shadow::exact`'s pool).
+pub(crate) fn retired_by(ticket: u64) -> bool {
+    ticket_buried(ticket, FINISHED.load(Ordering::Acquire), bury_lag())
+}
+
+fn ticket_buried(ticket: u64, finished: u64, lag: u64) -> bool {
+    finished >= ticket.saturating_add(lag)
+}
+
 /// Drops `object` once every submission running now has finished: at once
 /// if none is.
 pub(crate) fn retire<T: 'static>(object: T) {
@@ -11462,6 +11480,17 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at 
         let (idle, most) = super::vram_keep(budget, 95 * gib);
         assert_eq!(idle, 3_000);
         assert_eq!(most, 95 * gib - budget / 100 * 84);
+    }
+
+    #[test]
+    fn a_ticket_is_buried_as_retire_buries() {
+        // Let go while submission 10 may run: with a lag of 64, not before
+        // submission 74 has finished.
+        assert!(!super::ticket_buried(10, 9, 0));
+        assert!(super::ticket_buried(10, 10, 0));
+        assert!(!super::ticket_buried(10, 73, 64));
+        assert!(super::ticket_buried(10, 74, 64));
+        assert!(!super::ticket_buried(u64::MAX, u64::MAX - 1, 64));
     }
 
     #[test]

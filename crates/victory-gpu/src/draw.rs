@@ -570,6 +570,11 @@ type RootSlot = (u32, Option<std::sync::Arc<crate::shadow::Shadow>>);
 /// read stale.
 #[cfg(feature = "diagnostics")]
 pub(crate) static HEAP_VIEWS_ELSEWHERE: AtomicU64 = AtomicU64::new(0);
+/// Of [`HEAP_VIEWS_ELSEWHERE`], those whose copy brought up to date is one
+/// of a view's own bytes (`shadow::exact`), and the first few of all, told
+/// (to tell whether the reused copies of #346 are among them).
+#[cfg(feature = "diagnostics")]
+pub(crate) static HEAP_VIEWS_ELSEWHERE_EXACT: AtomicU64 = AtomicU64::new(0);
 /// Passes over the view heap's buffer views for shaders that pick them by
 /// index ([`State::heap_buffers`]), and the microseconds they took.
 pub(crate) static HEAP_BUFFER_PASSES: AtomicU64 = AtomicU64::new(0);
@@ -911,7 +916,22 @@ fn heap_buffer_pass(heap: &crate::descriptor::Heap, host: &crate::descriptor::ho
         let (shadow, address, len) = crate::descriptor::host::buffer_copy(&view)?;
         #[cfg(feature = "diagnostics")]
         if host.shows(index, &shadow.buffer) == Some(false) {
-            HEAP_VIEWS_ELSEWHERE.fetch_add(1, Ordering::Relaxed);
+            let n = HEAP_VIEWS_ELSEWHERE.fetch_add(1, Ordering::Relaxed);
+            let exact = crate::shadow::is_exact(&shadow);
+            if exact {
+                HEAP_VIEWS_ELSEWHERE_EXACT.fetch_add(1, Ordering::Relaxed);
+            }
+            if n < 24 {
+                let (start, bytes) = shadow.span();
+                tracing::info!(
+                    slot = index,
+                    view = format_args!("{address:#x}+{len:#x}"),
+                    copy = format_args!("{start:#x}+{bytes:#x}"),
+                    exact,
+                    frame,
+                    "a buffer view's slot shows another host buffer than the copy brought up to date for it"
+                );
+            }
         }
         let written = crate::picked::on() && view_kind(&view) == Some(ResourceType::Uav);
         Some(((shadow, address, address + len), written))
