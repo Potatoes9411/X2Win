@@ -18,6 +18,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindow
 
 use super::{Host, HostList, transition};
 
+mod keys;
+
 /// How often the overlay redraws its buffer.
 const EVERY: Duration = Duration::from_millis(250);
 
@@ -124,6 +126,18 @@ const fn glyph(c: u8) -> [u8; 7] {
         b'|' => [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
         b'%' => [0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011],
         b':' => [0, 0b00100, 0b00100, 0, 0b00100, 0b00100, 0],
+        b',' => [0, 0, 0, 0, 0b00100, 0b00100, 0b01000],
+        b'(' => [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
+        b')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
+        b'[' => [0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110],
+        b']' => [0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110],
+        b'\'' => [0b00100, 0b00100, 0b01000, 0, 0, 0, 0],
+        b'`' => [0b01000, 0b00100, 0b00010, 0, 0, 0, 0],
+        b';' => [0, 0b00100, 0b00100, 0, 0b00100, 0b00100, 0b01000],
+        b'=' => [0, 0, 0b11111, 0, 0b11111, 0, 0],
+        b'+' => [0, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0],
+        b'*' => [0, 0b10101, 0b01110, 0b11111, 0b01110, 0b10101, 0],
+        b'\\' => [0b10000, 0b01000, 0b01000, 0b00100, 0b00010, 0b00010, 0b00001],
         b' ' => [0; 7],
         _ => [0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111],
     }
@@ -706,8 +720,8 @@ impl Buffers {
         Some(Buffers { format, scale, pitch, uploads, card: card?, turn: 0, fresh: false, uploaded: false })
     }
 
-    fn write(&mut self, snap: &Snapshot) {
-        let picture = paint_hud(snap).pack(self.scale, self.format, self.pitch as usize);
+    fn write(&mut self, canvas: &Canvas) {
+        let picture = canvas.pack(self.scale, self.format, self.pitch as usize);
         self.turn = (self.turn + 1) % UPLOADS;
         // SAFETY: a mapped upload buffer of the picture's size, which the card read a second or more ago.
         unsafe { std::ptr::copy_nonoverlapping(picture.as_ptr(), self.uploads[self.turn].1, picture.len()) };
@@ -731,6 +745,8 @@ pub(super) struct Panel {
     changed: bool,
     buffers: Option<Buffers>,
     failed: bool,
+    /// The F1 controls menu is in the box (it takes the F3 box's place).
+    menu: bool,
 }
 
 impl Panel {
@@ -750,12 +766,19 @@ impl Panel {
             changed: false,
             buffers: None,
             failed: false,
+            menu: false,
         }
     }
 
     /// A frame was presented; `line`: the counters go back to 0 right behind
     /// this call. (Not shown it asks for the key's state and no more.)
     pub(super) fn frame(&mut self, line: bool) {
+        keys::start();
+        let menu = keys::open();
+        if keys::take_changed() || menu != self.menu {
+            self.changed = true;
+        }
+        self.menu = menu;
         if pressed() {
             shown().fetch_xor(true, Ordering::Relaxed);
         }
@@ -865,12 +888,12 @@ impl Panel {
         format: DXGI_FORMAT,
     ) {
         self.last_size = (width, height);
-        if !shown().load(Ordering::Relaxed) || self.failed {
+        if !(self.menu || shown().load(Ordering::Relaxed)) || self.failed {
             return;
         }
-        let Some(snap) = self.snap.as_ref() else {
+        if !self.menu && self.snap.is_none() {
             return;
-        };
+        }
         let began = Instant::now();
         // Not the title's: the frame recorder leaves it out.
         #[cfg(feature = "diagnostics")]
@@ -885,7 +908,11 @@ impl Panel {
         }
         let Some(buffers) = &mut self.buffers else { return };
         if std::mem::take(&mut self.changed) {
-            buffers.write(snap);
+            match (self.menu, &self.snap) {
+                (true, _) => buffers.write(&keys::paint_now()),
+                (false, Some(snap)) => buffers.write(&paint_hud(snap)),
+                (false, None) => {}
+            }
         }
         let (w, h) = size(scale);
         let list = &list.list;

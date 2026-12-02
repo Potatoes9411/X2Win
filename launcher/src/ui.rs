@@ -6,7 +6,7 @@ use crate::detect::Detected;
 use crate::engine::{self, Engine};
 use crate::settings::{self, Settings};
 use crate::pin::{self, TaskbarResult, Which};
-use crate::{game, steam};
+use crate::{controls, game, steam};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Layout, Mesh,
     Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2,
@@ -514,6 +514,49 @@ impl Form {
 enum Page {
     Home,
     Settings,
+    Controls,
+}
+
+/// The Controls page: the bindings, and the action waiting for a key.
+struct ControlsPage {
+    controls: controls::Controls,
+    /// The action waiting for a key, and the keys already held when it began.
+    waiting: Option<(usize, [bool; 256])>,
+    note: String,
+    reset_asked: bool,
+}
+
+impl ControlsPage {
+    fn open() -> ControlsPage {
+        ControlsPage { controls: controls::Controls::load(), waiting: None, note: String::new(), reset_asked: false }
+    }
+
+    fn save(&mut self) {
+        self.note = match self.controls.save() {
+            Ok(()) => "✔ Saved for both engines".to_owned(),
+            Err(e) => format!("Could not save controls.txt: {e}"),
+        };
+    }
+}
+
+/// Keys and mouse buttons held now (by virtual key).
+fn held_keys() -> [bool; 256] {
+    unsafe extern "system" {
+        fn GetAsyncKeyState(vk: i32) -> i16;
+    }
+    let mut held = [false; 256];
+    for vk in 1..=0xFE_usize {
+        // SAFETY: a plain query.
+        held[vk] = unsafe { GetAsyncKeyState(vk as i32) } < 0;
+    }
+    held
+}
+
+/// "MOVE FORWARD" as "Move forward".
+fn sentence(label: &str) -> String {
+    let lower = label.to_lowercase();
+    let mut c = lower.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 struct PinDialog {
@@ -541,6 +584,7 @@ pub struct App {
     game: Option<Child>,
     started: Option<Instant>,
     status: String,
+    controls: Option<ControlsPage>,
     /// The low-memory warning is showing: PLAY reads PLAY ANYWAY.
     memory_warned: bool,
     saved_at: Option<Instant>,
@@ -602,6 +646,7 @@ impl App {
             game: None,
             started: None,
             status: String::new(),
+            controls: None,
             memory_warned: false,
             saved_at: None,
             steam: None,
@@ -881,11 +926,18 @@ impl App {
                 };
             }
         });
-        ui.add_space(2.0);
-        if neon_button(&mut ui, "OPEN LOGS", Kind::Ghost, vec2(120.0, 30.0), true).clicked() {
-            std::fs::create_dir_all(game::logs()).ok();
-            let _ = Command::new("explorer.exe").arg(game::logs()).spawn();
-        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            if neon_button(ui, "CONTROLS", Kind::Secondary, vec2(174.0, 44.0), true).clicked() {
+                self.controls = Some(ControlsPage::open());
+                self.page = Page::Controls;
+            }
+            if neon_button(ui, "OPEN LOGS", Kind::Ghost, vec2(174.0, 44.0), true).clicked() {
+                std::fs::create_dir_all(game::logs()).ok();
+                let _ = Command::new("explorer.exe").arg(game::logs()).spawn();
+            }
+        });
         if !self.status.is_empty() {
             ui.add_space(14.0);
             ui.label(egui::RichText::new(&self.status).font(semi(14.0)).color(ORANGE));
@@ -907,6 +959,119 @@ impl App {
         let rec = egui::text::LayoutJob::simple(rec, body(12.5), DIM, info.width() - 36.0);
         let galley = ui.fonts_mut(|f| f.layout_job(rec));
         ui.painter().galley(info.min + vec2(18.0, 58.0), galley, DIM);
+    }
+
+    fn controls_page(&mut self, ui: &mut Ui, rect: Rect) {
+        use controls::{ACTIONS, Mode};
+        let Some(page) = &mut self.controls else {
+            self.page = Page::Home;
+            return;
+        };
+        // Waiting: the first key or mouse button pressed that was not held already.
+        if let Some((i, before)) = page.waiting {
+            let now = held_keys();
+            let pressed = (1..=0xFE_u8).find(|&vk| {
+                now[vk as usize] && !before[vk as usize] && !(0x10..=0x12).contains(&vk) && controls::bindable(vk)
+            });
+            let mut still = before;
+            for vk in 0..256 {
+                still[vk] &= now[vk];
+            }
+            page.waiting = Some((i, still));
+            match pressed {
+                Some(0x1B) => {
+                    page.waiting = None;
+                    page.note = "Not changed".to_owned();
+                }
+                Some(vk) if controls::reserved(vk) => {
+                    page.note = format!("{} is kept for the game's menus: pick another key", controls::key_name(vk).unwrap_or_default());
+                }
+                Some(vk) => {
+                    page.waiting = None;
+                    page.controls.bind(i, vk);
+                    let clashes = page.controls.clashes(i, vk);
+                    page.save();
+                    if let Some(&j) = clashes.first() {
+                        page.note = format!("Also on {}: {}", controls::key_name(vk).unwrap_or_default(), sentence(ACTIONS[j].label));
+                    }
+                }
+                None => {}
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+        }
+
+        let area = Rect::from_min_max(rect.min + vec2(40.0, 60.0), rect.max - vec2(40.0, 20.0));
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::LEFT)));
+        let mut back = false;
+        ui.horizontal(|ui| {
+            back = neon_button(ui, "‹  BACK", Kind::Ghost, vec2(96.0, 36.0), page.waiting.is_none()).clicked();
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new("CONTROLS").font(heavy(26.0)).color(TEXT));
+            ui.add_space(12.0);
+            ui.label(egui::RichText::new(&page.note).font(semi(13.5)).color(if page.note.starts_with('✔') { CYAN } else { ORANGE }));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = if page.reset_asked { "CLICK AGAIN TO RESET" } else { "RESET TO GTA V KEYS" };
+                if neon_button(ui, label, Kind::Secondary, vec2(220.0, 36.0), page.waiting.is_none()).clicked() {
+                    if page.reset_asked {
+                        page.controls = controls::Controls::default();
+                        page.reset_asked = false;
+                        page.save();
+                    } else {
+                        page.reset_asked = true;
+                    }
+                }
+            });
+        });
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(
+                "Keyboard and mouse like GTA V on PC, for both engines. Click a key, then press the new key or mouse button \
+                 (Esc keeps the old one). In the game, F1 opens the same list. Entering or leaving a vehicle (F) switches between \
+                 the walking and driving keys; F4 switches them back if they get out of step.",
+            )
+            .font(body(13.0))
+            .color(DIM),
+        );
+        ui.add_space(10.0);
+
+        egui::ScrollArea::vertical().auto_shrink(false).show(&mut ui, |ui| {
+            ui.set_width(ui.available_width() - 14.0);
+            for (mode, title) in [(Mode::Foot, "ON FOOT"), (Mode::Car, "DRIVING"), (Mode::Both, "ALWAYS")] {
+                card(ui, title, |ui| {
+                    for i in (0..ACTIONS.len()).filter(|&i| ACTIONS[i].mode == mode) {
+                        let waiting = page.waiting.is_some_and(|(w, _)| w == i);
+                        let shown = if waiting { "Press a key…".to_owned() } else { page.controls.shown(i) };
+                        row(ui, &sentence(ACTIONS[i].label), "", |ui| {
+                            if ui
+                                .add_enabled(!page.controls.keys[i].is_empty() && page.waiting.is_none(), egui::Button::new(
+                                    egui::RichText::new("✕").font(semi(13.0)).color(DIM),
+                                ).frame(false))
+                                .on_hover_text("No key")
+                                .clicked()
+                            {
+                                page.controls.keys[i].clear();
+                                page.save();
+                            }
+                            let colour = if waiting { ORANGE } else if shown == "-" { DIM } else { CYAN };
+                            let chip = egui::Button::new(egui::RichText::new(&shown).font(semi(14.0)).color(colour))
+                                .min_size(vec2(200.0, 32.0))
+                                .corner_radius(8.0)
+                                .fill(if waiting { Color32::from_rgb(60, 36, 20) } else { CARD })
+                                .stroke(Stroke::new(1.0, if waiting { ORANGE } else { LINE }));
+                            if ui.add(chip).on_hover_text("Click, then press the new key").clicked() && page.waiting.is_none() {
+                                page.waiting = Some((i, held_keys()));
+                                page.reset_asked = false;
+                                page.note = format!("Press the new key for {} (Esc keeps the old one)", sentence(ACTIONS[i].label));
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        if back {
+            self.controls = None;
+            self.page = Page::Home;
+        }
     }
 
     fn settings_page(&mut self, ui: &mut Ui, rect: Rect) {
@@ -1421,6 +1586,7 @@ impl eframe::App for App {
         match self.page {
             Page::Home => self.home(ui, rect),
             Page::Settings => self.settings_page(ui, rect),
+            Page::Controls => self.controls_page(ui, rect),
         }
         self.title_bar(ui, rect);
         if self.steam.is_some() {

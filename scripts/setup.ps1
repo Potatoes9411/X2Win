@@ -109,7 +109,7 @@ cargo build --locked --profile diag -p victory --features diagnostics
 if ($LASTEXITCODE -ne 0) { throw "The build failed: see the messages above." }
 Ok "Built target\diag\victory.exe"
 
-$nvidiaEngineCommit = '63b902fe1720a5188ee79d94a88c8de0470f6349'   # the VIctory-NVIDIA version X2Win was tested with
+$nvidiaEngineCommit = '77d824f2076a77dc41787c2242bd5165bbc8ff3d'   # the VIctory-NVIDIA version X2Win was tested with
 # Where its source comes from: the original first, then X2Win's copy in case the original is taken down.
 $nvidiaEngineSources = @('https://github.com/trustno1-coder/VIctory-NVIDIA', 'https://github.com/X2Win-scarlett/VIctory-NVIDIA')
 if ($pc.Gpu.Vendor -eq 'nvidia') {

@@ -6,6 +6,10 @@
 
 #![windows_subsystem = "windows"]
 
+// The bindings file and its defaults, shared with the engines' F1 menus.
+#[allow(dead_code)]
+#[path = "../../crates/victory-gpu/src/controls.rs"]
+mod controls;
 mod detect;
 mod engine;
 mod game;

@@ -136,12 +136,40 @@ fn parse_env_flag(value: &str) -> bool {
     )
 }
 
-/// GTA V PC-style keyboard + mouse stand-in pad (`VICTORY_KBM_GTA=1`).
-/// Off by default so the existing keyboard table and tests stay unchanged.
+/// GTA V PC-style keyboard + mouse stand-in pad, with the bindings of
+/// controls.txt (`victory_gpu::controls`). On unless `VICTORY_KBM_GTA=0`
+/// (then the plain table below); off in tests, which check that table.
 fn gta_kbm() -> bool {
-    static ENABLED: LazyLock<bool> =
-        LazyLock::new(|| std::env::var("VICTORY_KBM_GTA").is_ok_and(|v| parse_env_flag(&v)));
+    static ENABLED: LazyLock<bool> = LazyLock::new(|| {
+        std::env::var("VICTORY_KBM_GTA").map_or(!cfg!(test), |v| parse_env_flag(&v))
+    });
     *ENABLED
+}
+
+/// Mouse buttons held in the game's window (bit n: virtual key n + 1, so
+/// MOUSE1..MOUSE5 are 0x01, 0x02, 0x04, 0x05, 0x06), from `mouse_pad`.
+static MOUSE_HELD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The stand-in pad from controls.txt's bindings: keys, and the mouse buttons
+/// `mouse_pad` saw pressed in the window.
+fn stand_in(keys: &[KeyState]) -> PadState {
+    use victory_gpu::controls;
+    static KEYS: LazyLock<std::sync::Mutex<controls::Keys>> = LazyLock::new(Default::default);
+    let mouse = MOUSE_HELD.load(Ordering::Relaxed);
+    let down = |vk: u8| match vk {
+        0x01..=0x06 => mouse & (1 << (vk - 1)) != 0,
+        _ => keys.iter().any(|k| k.virtual_key == vk),
+    };
+    let p = KEYS.lock().unwrap_or_else(|e| e.into_inner()).read(&controls::current(), down);
+    PadState {
+        buttons: p.buttons,
+        left_trigger: p.left_trigger,
+        right_trigger: p.right_trigger,
+        left_x: p.left_x,
+        left_y: p.left_y,
+        right_x: p.right_x,
+        right_y: p.right_y,
+    }
 }
 
 /// Mouse-look sensitivity multiplier for `VICTORY_KBM_GTA=1`
@@ -288,7 +316,7 @@ trait Source: Send {
 }
 
 fn fallback(keys: &[KeyState]) -> PadState {
-    fallback_for(keys, gta_kbm())
+    if gta_kbm() { stand_in(keys) } else { fallback_for(keys, false) }
 }
 
 fn fallback_for(keys: &[KeyState], gta: bool) -> PadState {
@@ -1438,7 +1466,7 @@ mod host {
             let mut down = scripted();
             #[cfg(not(feature = "diagnostics"))]
             let mut down = Vec::new();
-            if focused() {
+            if focused() && !victory_gpu::controls::MENU_OPEN.load(Ordering::Relaxed) {
                 // Left/right modifier keys only, as devices report them; no
                 // mouse buttons (below 0x08).
                 let held: Vec<u8> = (0x08..=0xFE_u8)
@@ -1470,7 +1498,10 @@ mod host {
         }
 
         fn mouse_pad(&mut self, active: bool) -> PadState {
-            if !gta_kbm() || !active {
+            MOUSE_HELD.store(0, Ordering::Relaxed);
+            // The F1 controls menu has the keyboard and mouse.
+            let menu = victory_gpu::controls::MENU_OPEN.load(Ordering::Relaxed);
+            if !gta_kbm() || !active || menu {
                 self.disarm_mouse(foreground_window(), "stand-in inactive");
                 return PadState::default();
             }
@@ -1565,25 +1596,23 @@ mod host {
 
             let in_client =
                 (c_left..c_right).contains(&pos.x) && (c_top..c_bottom).contains(&pos.y);
+            let eligible = self.mouse_locked || in_client;
             let [lmb, rmb, mmb] = self.mouse_buttons.update(
                 [key_down(0x01), key_down(0x02), key_down(0x04)],
-                self.mouse_locked || in_client,
+                eligible,
             );
-            let mut pad = PadState {
+            // What each button does is controls.txt's (`stand_in`).
+            let side = |vk| eligible && key_down(vk);
+            let held = [lmb, rmb, false, mmb, side(0x05), side(0x06)]
+                .iter()
+                .enumerate()
+                .fold(0u8, |bits, (i, &on)| bits | (u8::from(on) << i));
+            MOUSE_HELD.store(held, Ordering::Relaxed);
+            PadState {
                 right_x,
                 right_y,
                 ..Default::default()
-            };
-            if lmb {
-                pad.right_trigger = 1.0; // LMB: Shoot / Attack / Gas (RT)
             }
-            if rmb {
-                pad.left_trigger = 1.0; // RMB: Aim / Brake-Reverse (LT)
-            }
-            if mmb {
-                pad.buttons |= RIGHT_STICK; // MMB: Look behind / Special (R3)
-            }
-            pad
         }
     }
 
