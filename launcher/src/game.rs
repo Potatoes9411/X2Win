@@ -22,6 +22,55 @@ fn remember_pc(settings: &mut Settings) {
     settings.set("AutoConsole", d.auto("Console"));
 }
 
+/// Room the game wants before it starts, in GB: memory Windows can still
+/// promise (RAM plus page file) and RAM that is free now. When the PC ran out
+/// of either, the game crashed by writing to an empty address (Dec 2 logs).
+const NEED_COMMIT_GB: f64 = 40.0;
+const NEED_RAM_GB: f64 = 12.0;
+
+/// Free (RAM, RAM plus page file) in GB.
+fn free_memory() -> Option<(f64, f64)> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct MemoryStatusEx {
+        length: u32,
+        load: u32,
+        total_phys: u64,
+        avail_phys: u64,
+        total_page_file: u64,
+        avail_page_file: u64,
+        total_virtual: u64,
+        avail_virtual: u64,
+        avail_extended_virtual: u64,
+    }
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(status: *mut MemoryStatusEx) -> i32;
+    }
+    let mut m = MemoryStatusEx { length: std::mem::size_of::<MemoryStatusEx>() as u32, ..Default::default() };
+    // SAFETY: a MEMORYSTATUSEX with its length set, alive across the call.
+    if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 {
+        return None;
+    }
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    Some((m.avail_phys as f64 / GB, m.avail_page_file as f64 / GB))
+}
+
+/// A warning to show before starting when the PC is short of memory.
+pub fn memory_warning() -> Option<String> {
+    let (ram, commit) = free_memory()?;
+    memory_message(ram, commit)
+}
+
+fn memory_message(ram: f64, commit: f64) -> Option<String> {
+    if ram >= NEED_RAM_GB && commit >= NEED_COMMIT_GB {
+        return None;
+    }
+    Some(format!(
+        "Your PC is low on memory ({ram:.0} GB of RAM free, {commit:.0} GB in all with the page file; the game wants about \
+         {NEED_RAM_GB:.0} and {NEED_COMMIT_GB:.0}). It may crash. Close other programs or restart the PC first."
+    ))
+}
+
 /// Starts the game; the child is the PowerShell that waits for it.
 /// Returns it and the engine that plays.
 pub fn start(settings: &mut Settings) -> Result<(Child, Engine), String> {
@@ -129,4 +178,23 @@ fn timestamp() -> String {
     // SAFETY: a plain out-structure of the documented layout.
     unsafe { GetLocalTime(&mut t) };
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warns_only_when_short_of_memory() {
+        assert!(memory_message(16.0, 50.0).is_none());
+        let low_commit = memory_message(16.0, 36.0).expect("Dec 2 crash state");
+        assert!(low_commit.contains("16 GB of RAM free, 36 GB in all"), "{low_commit}");
+        assert!(memory_message(5.0, 50.0).is_some());
+    }
+
+    #[test]
+    fn reads_this_pc() {
+        let (ram, commit) = free_memory().expect("GlobalMemoryStatusEx");
+        assert!(ram > 0.0 && commit >= ram, "{ram} {commit}");
+    }
 }

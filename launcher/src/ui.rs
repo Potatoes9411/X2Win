@@ -541,6 +541,8 @@ pub struct App {
     game: Option<Child>,
     started: Option<Instant>,
     status: String,
+    /// The low-memory warning is showing: PLAY reads PLAY ANYWAY.
+    memory_warned: bool,
     saved_at: Option<Instant>,
     steam: Option<SteamDialog>,
     steam_tx: Sender<(String, bool)>,
@@ -600,6 +602,7 @@ impl App {
             game: None,
             started: None,
             status: String::new(),
+            memory_warned: false,
             saved_at: None,
             steam: None,
             steam_tx,
@@ -720,6 +723,15 @@ impl App {
     }
 
     fn play(&mut self) {
+        // Short of memory: warn once; the next click (PLAY ANYWAY) starts.
+        if !self.memory_warned {
+            if let Some(w) = game::memory_warning() {
+                self.memory_warned = true;
+                self.status = w;
+                return;
+            }
+        }
+        self.memory_warned = false;
         match game::start(&mut self.settings) {
             Ok((child, engine)) => {
                 self.game = Some(child);
@@ -823,7 +835,13 @@ impl App {
         ui.add_space(18.0);
 
         let running = self.game.is_some();
-        let label = if running { "GAME RUNNING" } else { "PLAY" };
+        let label = if running {
+            "GAME RUNNING"
+        } else if self.memory_warned {
+            "PLAY ANYWAY"
+        } else {
+            "PLAY"
+        };
         if neon_button(&mut ui, label, Kind::Primary, vec2(360.0, 68.0), !running).clicked() {
             self.play();
         }

@@ -22,7 +22,8 @@ fn direct_mode() -> bool {
     name.starts_with("play") || std::env::args().any(|a| a == "--direct")
 }
 
-fn message_box(text: &str, title: &str) {
+/// A Windows message box of `kind` (MB_* flags); returns the button pressed.
+fn show_box(text: &str, title: &str, kind: u32) -> i32 {
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
@@ -31,7 +32,19 @@ fn message_box(text: &str, title: &str) {
     }
     let (t, c) = (wide(text), wide(title));
     // SAFETY: two NUL-terminated UTF-16 strings that live across the call.
-    unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x10) };
+    unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), kind) }
+}
+
+fn message_box(text: &str, title: &str) {
+    show_box(text, title, 0x10);
+}
+
+/// Yes / No with a warning sign; true for Yes.
+fn ask_yes_no(text: &str, title: &str) -> bool {
+    const MB_YESNO: u32 = 0x4;
+    const MB_ICONWARNING: u32 = 0x30;
+    const IDYES: i32 = 6;
+    show_box(text, title, MB_YESNO | MB_ICONWARNING) == IDYES
 }
 
 fn main() {
@@ -48,6 +61,11 @@ fn main() {
         return;
     }
     if direct_mode() {
+        if let Some(w) = game::memory_warning() {
+            if !ask_yes_no(&format!("{w}\n\nPlay anyway?"), "Play GTA VI") {
+                return;
+            }
+        }
         let mut s = settings::Settings::load();
         match game::start(&mut s) {
             Ok((mut child, _)) => {
