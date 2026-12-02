@@ -6,7 +6,7 @@ use crate::detect::Detected;
 use crate::engine::{self, Engine};
 use crate::settings::{self, Settings};
 use crate::pin::{self, TaskbarResult, Which};
-use crate::{controls, game, steam};
+use crate::{controls, game, intro, steam};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Layout, Mesh,
     Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2,
@@ -584,6 +584,12 @@ pub struct App {
     form: Option<Form>,
     background: Option<TextureHandle>,
     logo: Option<TextureHandle>,
+    /// The logo's symbol, beside the name in the title bar.
+    symbol: Option<TextureHandle>,
+    /// The launch animation's pictures, loaded the first time it plays.
+    intro_layers: Option<intro::Layers>,
+    /// The launch animation, while it plays.
+    intro: Option<intro::Intro>,
     game: Option<Child>,
     started: Option<Instant>,
     status: String,
@@ -601,6 +607,8 @@ pub struct App {
     shots: Option<Shots>,
     /// The settings page's scroll position, held while a picture is taken.
     scroll: Option<f32>,
+    /// The launch animation's time in the picture being taken.
+    intro_shot: Option<f32>,
 }
 
 /// The README's pictures: each page drawn with default settings and a sample game path,
@@ -613,6 +621,8 @@ struct Shots {
 }
 
 const SHOTS: [&str; 5] = ["home", "settings", "settings-more", "steam", "pin"];
+/// With X2WIN_INTRO_SHOTS set, the launch animation at these times too.
+const INTRO_SHOTS: [f32; 10] = [0.3, 0.6, 0.9, 1.2, 1.5, 1.72, 1.8, 1.88, 2.35, 3.0];
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, shots: Option<std::path::PathBuf>) -> App {
@@ -646,6 +656,9 @@ impl App {
             form: None,
             background: load_texture(&cc.egui_ctx, "background.png"),
             logo: load_texture(&cc.egui_ctx, "logo.png"),
+            symbol: intro::symbol(&cc.egui_ctx),
+            intro_layers: None,
+            intro: None,
             game: None,
             started: None,
             status: String::new(),
@@ -660,6 +673,7 @@ impl App {
             pin_rx,
             shots: None,
             scroll: None,
+            intro_shot: None,
         }
     }
 
@@ -673,11 +687,13 @@ impl App {
             return;
         }
         let step = s.step;
-        if step == SHOTS.len() {
+        let frames = if std::env::var("X2WIN_INTRO_SHOTS").is_ok() { INTRO_SHOTS.len() } else { 0 };
+        if step == SHOTS.len() + frames {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
         self.page = if step == 1 || step == 2 { Page::Settings } else { Page::Home };
+        self.intro_shot = step.checked_sub(SHOTS.len()).and_then(|i| INTRO_SHOTS.get(i).copied());
         self.scroll = match step {
             1 => Some(0.0),
             2 => Some(400.0),
@@ -692,6 +708,9 @@ impl App {
                 confirm_close: false,
             });
         }
+        if step >= SHOTS.len() {
+            self.pin = None;
+        }
         if step == 4 {
             self.steam = None;
             if self.pin.is_none() {
@@ -705,7 +724,10 @@ impl App {
         }
         s.frames = 0;
         s.step += 1;
-        let path = s.dir.join(format!("launcher-{}.png", SHOTS[step]));
+        let path = match SHOTS.get(step) {
+            Some(name) => s.dir.join(format!("launcher-{name}.png")),
+            None => s.dir.join(format!("intro-{:.2}.png", INTRO_SHOTS[step - SHOTS.len()])),
+        };
         let waiting = s.waiting.clone();
         waiting.store(true, Ordering::SeqCst);
         let repaint = ctx.clone();
@@ -782,6 +804,10 @@ impl App {
         self.memory_warned = false;
         match game::start(&mut self.settings) {
             Ok((child, engine)) => {
+                // The launch animation plays while the game starts (launcher.ini Intro=0: none).
+                if self.settings.get("Intro") != "0" {
+                    self.intro = Some(intro::Intro::start());
+                }
                 self.game = Some(child);
                 self.started = Some(Instant::now());
                 self.status = format!("Starting GTA VI on {}... the first start can take a few minutes.", engine.name());
@@ -811,8 +837,14 @@ impl App {
         }
         let p = ui.painter();
         p.rect_filled(bar, 0.0, Color32::from_black_alpha(110));
-        p.text(bar.left_center() + vec2(18.0, 0.0), Align2::LEFT_CENTER, "X2WIN", heavy(16.0), PINK);
-        p.text(bar.left_center() + vec2(76.0, 0.0), Align2::LEFT_CENTER, "LAUNCHER", semi(13.0), DIM);
+        let mut x = bar.left() + 18.0;
+        if let Some(symbol) = &self.symbol {
+            let r = Rect::from_center_size(pos2(x + 14.0, bar.center().y), vec2(30.0, 30.0));
+            p.image(symbol.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            x += 36.0;
+        }
+        p.text(pos2(x, bar.center().y), Align2::LEFT_CENTER, "X2WIN", heavy(16.0), PINK);
+        p.text(pos2(x + 58.0, bar.center().y), Align2::LEFT_CENTER, "LAUNCHER", semi(13.0), DIM);
         let mut x = bar.right();
         for (label, close) in [("close", true), ("minimize", false)] {
             let r = Rect::from_min_size(pos2(x - 52.0, bar.top()), vec2(52.0, bar.height()));
@@ -1600,6 +1632,39 @@ impl eframe::App for App {
         if self.pin.is_some() {
             self.pin_dialog(ui, rect);
         }
+        self.intro_frame(ui, &ctx, rect);
+        if let Some(t) = self.intro_shot {
+            if self.intro_layers.is_none() {
+                self.intro_layers = intro::Layers::load(&ctx);
+            }
+            if let Some(layers) = &self.intro_layers {
+                let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("intro")));
+                intro::paint_at(&painter, rect, layers, t);
+            }
+        }
         self.shoot(&ctx);
+    }
+}
+
+impl App {
+    /// The launch animation over everything, while it plays.
+    fn intro_frame(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect) {
+        let Some(playing) = &self.intro else { return };
+        if playing.done() {
+            self.intro = None;
+            return;
+        }
+        if self.intro_layers.is_none() {
+            self.intro_layers = intro::Layers::load(ctx);
+        }
+        let Some(layers) = &self.intro_layers else {
+            self.intro = None;
+            return;
+        };
+        // On top, and it takes the clicks while it plays.
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("intro")));
+        playing.paint(&painter, rect, layers);
+        ui.interact(rect, Id::unique("intro-block"), Sense::click_and_drag());
+        ctx.request_repaint();
     }
 }

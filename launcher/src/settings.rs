@@ -90,7 +90,7 @@ impl Settings {
 
 /// Values the launcher keeps for itself in launcher.ini (what it detected,
 /// the engine it last played with): the settings page leaves them alone.
-pub const KEPT: [&str; 3] = ["Vendor", "AutoConsole", "LastEngine"];
+pub const KEPT: [&str; 4] = ["Vendor", "AutoConsole", "LastEngine", "Intro"];
 
 /// A `key = 'value'` line of victory.toml here.
 pub fn toml_path(key: &str) -> Option<String> {

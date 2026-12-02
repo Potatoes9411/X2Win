@@ -13,6 +13,7 @@ mod controls;
 mod detect;
 mod engine;
 mod game;
+mod intro;
 mod pin;
 mod settings;
 mod steam;

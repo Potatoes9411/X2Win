@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/x2win-logo.png" alt="X2Win" width="300"></p>
+
 # X2Win: GTA VI (Xbox Series version) on PC
 
 X2Win runs **your own copy** of GTA VI's Xbox Series version on Windows, with a
