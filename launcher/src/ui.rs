@@ -326,7 +326,7 @@ struct Form {
     panel: bool,
     extra: String,
     grid_key: String,
-    // Not part of Automatic/Custom: which engine, and VIctory-NVIDIA's own picture options.
+    // Not part of Automatic/Custom: which engine, and Darner's own picture options.
     engine: usize,
     dlss: usize,
     frame_gen: usize,
@@ -425,7 +425,7 @@ impl Form {
             f.workers = (w as i32).clamp(1, 32);
         }
         f.build = usize::from(s.get("Build") == "release");
-        f.kbm = s.get("VICTORY_KBM_GTA") == "1";
+        f.kbm = s.get("VICTORY_KBM_GTA") != "0";
         if let Some(v) = parse("VICTORY_MOUSE_SENS") {
             f.sens = (v as f32).clamp(0.0, 10.0);
         }
@@ -488,6 +488,8 @@ impl Form {
             if self.invert_y {
                 s.set("VICTORY_MOUSE_INVERT_Y", "1");
             }
+        } else {
+            s.set("VICTORY_KBM_GTA", "0");
         }
         if self.panel {
             s.set("VICTORY_PANEL", "1");
@@ -532,9 +534,10 @@ impl ControlsPage {
     }
 
     fn save(&mut self) {
-        self.note = match self.controls.save() {
-            Ok(()) => "✔ Saved for both engines".to_owned(),
-            Err(e) => format!("Could not save controls.txt: {e}"),
+        // X2Win's engine reads controls.txt; Darner its own bindings.ini (the walking keys).
+        self.note = match self.controls.save().and_then(|()| self.controls.save_darner()) {
+            Ok(_) => "✔ Saved for both engines".to_owned(),
+            Err(e) => format!("Could not save the controls: {e}"),
         };
     }
 }
@@ -1026,8 +1029,10 @@ impl App {
         ui.label(
             egui::RichText::new(
                 "Keyboard and mouse like GTA V on PC, for both engines. Click a key, then press the new key or mouse button \
-                 (Esc keeps the old one). In the game, F1 opens the same list. Entering or leaving a vehicle (F) switches between \
-                 the walking and driving keys; F4 switches them back if they get out of step.",
+                 (Esc keeps the old one). X2Win's engine: F1 in the game opens the same list; entering or leaving a vehicle (F) \
+                 switches between the walking and driving keys, and F4 switches them back if they get out of step. Darner: it gets \
+                 the walking keys (it has no driving set), read when the game starts; its F1 MOUSE AND KEYBOARD page changes them \
+                 and the mouse sensitivity too.",
             )
             .font(body(13.0))
             .color(DIM),
@@ -1139,9 +1144,9 @@ impl App {
                 row(
                     ui,
                     "Emulator",
-                    "Automatic: VIctory-NVIDIA on NVIDIA cards, X2Win (from Belobug's AMD version) on AMD and other cards",
+                    "Automatic: Darner (VIctory-NVIDIA's continuation) on NVIDIA cards, X2Win (from Belobug's AMD version) on AMD and other cards",
                     |ui| {
-                        segmented(ui, &mut f.engine, &["Automatic", "X2Win", "VIctory-NVIDIA"], 390.0);
+                        segmented(ui, &mut f.engine, &["Automatic", "X2Win", "Darner"], 390.0);
                     },
                 );
                 let (eng, why) = engine::resolve_with(engine::CHOICES[f.engine], &d.vendor, installed);
@@ -1155,7 +1160,7 @@ impl App {
             let (eng, _) = engine::resolve_with(engine::CHOICES[f.engine], &d.vendor, installed);
             let x2 = eng == Engine::X2Win;
             if !x2 {
-                card(ui, "VICTORY-NVIDIA", |ui| {
+                card(ui, "DARNER (NVIDIA)", |ui| {
                     let dlss_hint = if files {
                         "NVIDIA's upscaler: a sharper picture. It does not raise the frame rate here"
                     } else {
@@ -1199,13 +1204,13 @@ impl App {
                         if neon_button(ui, "CLEAR F1 MENU SETTINGS", Kind::Secondary, vec2(240.0, 36.0), true).clicked() {
                             let file = engine::menu_file();
                             message = Some(match std::fs::rename(&file, file.with_extension("txt.old")) {
-                                Ok(()) => "F1 menu settings cleared (kept as victory-settings.txt.old).".to_owned(),
+                                Ok(()) => "F1 menu settings cleared (kept as darner-settings.txt.old).".to_owned(),
                                 Err(e) => format!("Could not clear the F1 menu settings: {e}"),
                             });
                         }
                     }
                     ui.label(
-                        egui::RichText::new("In the game, F1 opens VIctory-NVIDIA's own menu (picture, DLSS, frame generation, save sharing).")
+                        egui::RichText::new("In the game, F1 opens Darner's own menu (picture, DLSS, frame generation, MOUSE AND KEYBOARD, save sharing).")
                             .font(body(13.0))
                             .color(DIM),
                     );

@@ -299,6 +299,117 @@ impl Controls {
     }
 }
 
+/// Darner's controls (its `bindings.ini`, `DARNER_MNK`), by its names: each
+/// binds keys to a controller input, not to an action, so its file has one
+/// set of keys; it gets the walking keys (Darner has no driving set).
+const DARNER: &[(&str, Out)] = &[
+    ("MoveUp", Left(0.0, 1.0)),
+    ("MoveDown", Left(0.0, -1.0)),
+    ("MoveLeft", Left(-1.0, 0.0)),
+    ("MoveRight", Left(1.0, 0.0)),
+    ("LT", LeftTrigger),
+    ("RT", RightTrigger),
+    ("A", Button(A)),
+    ("B", Button(B)),
+    ("X", Button(X)),
+    ("Y", Button(Y)),
+    ("LB", Button(LB)),
+    ("RB", Button(RB)),
+    ("LS", Button(L3)),
+    ("RS", Button(R3)),
+    ("Menu", Button(MENU)),
+    ("View", Button(VIEW)),
+    ("DpadUp", Button(UP)),
+    ("DpadDown", Button(DOWN)),
+    ("DpadLeft", Button(LEFT)),
+    ("DpadRight", Button(RIGHT)),
+];
+
+/// A key as Darner's bindings.ini names it: a letter or digit, one of its
+/// names, else the virtual key's number (which it also takes).
+fn darner_key(vk: u8) -> String {
+    match vk {
+        b'0'..=b'9' | b'A'..=b'Z' => (vk as char).to_string(),
+        0x01 => "Mouse1".to_owned(),
+        0x02 => "Mouse2".to_owned(),
+        0x04 => "Mouse3".to_owned(),
+        0x05 => "Mouse4".to_owned(),
+        0x06 => "Mouse5".to_owned(),
+        0x08 => "Backspace".to_owned(),
+        0x09 => "Tab".to_owned(),
+        0x0D => "Enter".to_owned(),
+        0x1B => "Esc".to_owned(),
+        0x20 => "Space".to_owned(),
+        0x25 => "Left".to_owned(),
+        0x26 => "Up".to_owned(),
+        0x27 => "Right".to_owned(),
+        0x28 => "Down".to_owned(),
+        // Its names for either side's key, as its own menu shows them.
+        0xA0 | 0xA1 => "Shift".to_owned(),
+        0xA2 | 0xA3 => "Ctrl".to_owned(),
+        0xA4 | 0xA5 => "Alt".to_owned(),
+        _ => format!("0x{vk:02X}"),
+    }
+}
+
+/// Darner's bindings.ini: `DARNER_HOME`, else `%LOCALAPPDATA%\darner`.
+pub fn darner_path() -> Option<PathBuf> {
+    let home = std::env::var_os("DARNER_HOME")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("darner")))?;
+    Some(home.join("bindings.ini"))
+}
+
+impl Controls {
+    /// The walking and always-on keys as Darner's bindings.ini, with `sensitivity`
+    /// (its mouse look's). A control with no key is left out: Darner refuses a file
+    /// with an empty binding.
+    pub fn darner_text(&self, sensitivity: &str) -> String {
+        let mut s = String::from(
+            "# Written by the X2Win launcher (Controls); Darner's F1 MOUSE AND KEYBOARD changes it too.\n\
+             # Multiple keys for one button are separated by commas. Mouse1 = left, Mouse2 = right.\n",
+        );
+        s.push_str(&format!("Sensitivity = {sensitivity}\n"));
+        for (name, out) in DARNER {
+            let mut keys: Vec<String> = Vec::new();
+            for (a, k) in ACTIONS.iter().zip(&self.keys) {
+                if a.mode != Car && a.out == *out {
+                    for name in k.iter().map(|&vk| darner_key(vk)) {
+                        if !keys.contains(&name) {
+                            keys.push(name);
+                        }
+                    }
+                }
+            }
+            if !keys.is_empty() {
+                s.push_str(&format!("{name} = {}\n", keys.join(", ")));
+            }
+        }
+        s
+    }
+
+    /// Writes Darner's bindings.ini, keeping its mouse sensitivity.
+    pub fn save_darner(&self) -> std::io::Result<PathBuf> {
+        let p = darner_path().ok_or_else(|| std::io::Error::other("no LOCALAPPDATA"))?;
+        let sensitivity = std::fs::read_to_string(&p)
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .filter_map(|l| l.split('#').next()?.split_once('='))
+                    .find(|(k, _)| k.trim().eq_ignore_ascii_case("Sensitivity"))
+                    .map(|(_, v)| v.trim().to_owned())
+            })
+            .filter(|v| v.parse::<f32>().is_ok_and(|s| s.is_finite() && s > 0.0))
+            .unwrap_or_else(|| "0.135".to_owned());
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&p, self.darner_text(&sensitivity))?;
+        Ok(p)
+    }
+}
+
 /// controls.txt: `VICTORY_CONTROLS`, else `%LOCALAPPDATA%\x2win\controls.txt`.
 pub fn path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("VICTORY_CONTROLS").filter(|p| !p.is_empty()) {
@@ -618,6 +729,26 @@ mod tests {
         let at = |name: &str| ACTIONS.iter().position(|a| a.name == name).unwrap();
         assert!(c.clashes(at("sprint"), 0xA0).is_empty(), "LSHIFT: sprint on foot, lean back in a car");
         assert_eq!(c.clashes(at("jump"), b'V'), vec![at("camera")]);
+    }
+
+    #[test]
+    fn darner_gets_the_walking_keys_by_its_own_names() {
+        let mut c = Controls::default();
+        let t = c.darner_text("0.2");
+        assert!(t.contains("Sensitivity = 0.2\n"), "{t}");
+        assert!(t.contains("MoveUp = W\n"), "{t}");
+        assert!(t.contains("RT = Mouse1\n"), "{t}");
+        assert!(t.contains("A = Shift, Enter\n"), "sprint and menu OK: {t}");
+        assert!(t.contains("LS = Ctrl\n"), "{t}");
+        assert!(t.contains("Y = F\n"), "{t}");
+        assert!(t.contains("DpadRight = E, Right\n"), "{t}");
+        assert!(!t.contains("0x73"), "F4 (driving keys) has no place in Darner: {t}");
+        // An action without keys is left out, never written empty.
+        let i = ACTIONS.iter().position(|a| a.name == "jump").unwrap();
+        c.keys[i].clear();
+        let t = c.darner_text("0.2");
+        assert!(!t.lines().any(|l| l.starts_with("X ")), "{t}");
+        assert!(t.lines().all(|l| l.starts_with('#') || !l.trim_end().ends_with('=')), "{t}");
     }
 
     #[test]

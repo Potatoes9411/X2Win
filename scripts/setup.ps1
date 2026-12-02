@@ -7,8 +7,8 @@
 #    and offers to install what is missing with winget;
 # 2. asks for the folder of YOUR copy of the game and writes victory.toml;
 # 3. pulls the newest code (unless -NoUpdate), builds the emulator; on a PC
-#    with an NVIDIA card it also downloads and builds VIctory-NVIDIA (asked
-#    first) into engines\victory-nvidia, which the launcher plays with there;
+#    with an NVIDIA card it also downloads and builds Darner (asked first;
+#    VIctory-NVIDIA's continuation) into engines\darner, which the launcher plays with there;
 # 4. translates every shader ahead of time (a few minutes, once per update);
 # 5. builds X2Win Launcher.exe and Play GTA VI.exe with the game's icon
 #    (made from your own files), puts the launcher on the desktop and both
@@ -109,17 +109,17 @@ cargo build --locked --profile diag -p victory --features diagnostics
 if ($LASTEXITCODE -ne 0) { throw "The build failed: see the messages above." }
 Ok "Built target\diag\victory.exe"
 
-$nvidiaEngineCommit = '77d824f2076a77dc41787c2242bd5165bbc8ff3d'   # the VIctory-NVIDIA version X2Win was tested with
-# Where its source comes from: the original first, then X2Win's copy in case the original is taken down.
-$nvidiaEngineSources = @('https://github.com/trustno1-coder/VIctory-NVIDIA', 'https://github.com/X2Win-scarlett/VIctory-NVIDIA')
+$nvidiaEngineCommit = 'bf4cc7623ea0b04ccc59f6a64a8ea2b8533070fa'   # the Darner version X2Win was tested with (v2026.12.02.01)
+# Where its source comes from: Darner's home (its author's), then the older place it moved from.
+$nvidiaEngineSources = @('https://codefloe.com/TrustNo1/Darner', 'https://codeberg.org/TrustNo1-Coder/Darner')
 if ($pc.Gpu.Vendor -eq 'nvidia') {
-    Step "The NVIDIA engine (VIctory-NVIDIA: the launcher plays with it on NVIDIA cards)"
-    $engine = Join-Path $root 'engines\victory-nvidia'
+    Step "The NVIDIA engine (Darner: the launcher plays with it on NVIDIA cards)"
+    $engine = Join-Path $root 'engines\darner'
     # A deleted GitHub repo asks for a sign-in instead of saying it is gone: never ask, just fail and try the next.
     $env:GIT_TERMINAL_PROMPT = '0'
     $noLogin = @('-c', 'credential.helper=', '-c', 'credential.interactive=never')
     if (-not (Test-Path (Join-Path $engine '.git'))) {
-        if (Ask "Download VIctory-NVIDIA's source (open source, GPL-3.0) and build it (5-15 minutes)?") {
+        if (Ask "Download Darner's source (open source, GPL-3.0) and build it (5-15 minutes)?") {
             foreach ($src in $nvidiaEngineSources) {
                 git @noLogin clone $src $engine
                 if ($LASTEXITCODE -eq 0) { break }
@@ -140,9 +140,9 @@ if ($pc.Gpu.Vendor -eq 'nvidia') {
             if ($LASTEXITCODE -ne 0) { Warn "Could not switch it to the tested version; building what is there." }
         }
         Push-Location $engine
-        try { cargo build --locked --profile diag -p victory --features diagnostics } finally { Pop-Location }
-        if ($LASTEXITCODE -eq 0) { Ok "Built engines\victory-nvidia: the launcher plays with it here (Settings > Engine changes that)" }
-        else { Warn "VIctory-NVIDIA did not build: the launcher plays with X2Win's own." }
+        try { cargo build --locked --release -p darner } finally { Pop-Location }
+        if ($LASTEXITCODE -eq 0) { Ok "Built engines\darner: the launcher plays with it here (Settings > Engine changes that)" }
+        else { Warn "Darner did not build: the launcher plays with X2Win's own." }
     }
 }
 

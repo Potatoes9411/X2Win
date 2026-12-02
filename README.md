@@ -37,15 +37,14 @@ puts **X2Win Launcher** on your desktop.
 
 ![Settings: mode and engine](docs/images/launcher-settings.png)
 
-- **NVIDIA cards:** [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)
-  by trustno1-coder, **used unchanged**: DLSS, frame generation (2x to 6x on RTX
-  40 and 50 cards) and its own in-game F1 menu are all its work. What X2Win adds
-  is everything around it: the setup downloads it and builds it from source at a
-  tested version into `engines\victory-nvidia`, the launcher picks it for NVIDIA
-  cards, gets NVIDIA's DLSS files in one click, sets frame generation, and shares
-  your saves with the other engine. (If the original repo ever goes away, the
-  setup uses an unchanged copy at
-  [X2Win-scarlett/VIctory-NVIDIA](https://github.com/X2Win-scarlett/VIctory-NVIDIA).)
+- **NVIDIA cards:** [Darner](https://codefloe.com/TrustNo1/Darner) by TrustNo1
+  (trustno1-coder), the continuation of VIctory-NVIDIA, **used unchanged**: DLSS,
+  frame generation (2x to 6x on RTX 40 and 50 cards), mouse and keyboard and its
+  own in-game F1 menu are all its work. What X2Win adds is everything around it:
+  the setup downloads it and builds it from source at a tested version into
+  `engines\darner`, the launcher picks it for NVIDIA cards, gets NVIDIA's DLSS
+  files in one click, sets frame generation, writes its keys from the launcher's
+  Controls page, and shares your saves with the other engine.
 - **AMD, Intel and other cards:** X2Win's own engine:
   [Belobug's AMD version](https://github.com/Belobug/VIctory-Belobug-AMD),
   heavily changed (see [What X2Win changes in its engine](#what-x2win-changes-in-its-engine)).
@@ -54,11 +53,11 @@ puts **X2Win Launcher** on your desktop.
 
 ### Settings
 
-![Settings: VIctory-NVIDIA, game and picture](docs/images/launcher-settings-more.png)
+![Settings: the NVIDIA engine, game and picture](docs/images/launcher-settings-more.png)
 
 - **Automatic** (the default) picks the settings measured for your graphics card
   and RAM. **Custom** lets you change everything; each change is saved at once.
-- With VIctory-NVIDIA: DLSS, frame generation, **GET NVIDIA FILES** (NVIDIA's
+- With Darner: DLSS, frame generation, **GET NVIDIA FILES** (NVIDIA's
   DLSS files, about 70 MB, once) and **CLEAR F1 MENU SETTINGS**.
 - With X2Win's own engine: graphics quality, console profile (Series X or S),
   brightness, output resolution, FSR, ray tracing, the graphics card, shader
@@ -80,15 +79,15 @@ puts **X2Win Launcher** on your desktop.
 
 It is a work in progress. The CPU matters more than the graphics card: the
 thread that sends the game's work to the card is usually the limit. On an RTX
-5070 Ti laptop with a Ryzen AI 9 365 and 32 GB of RAM, VIctory-NVIDIA renders
+5070 Ti laptop with a Ryzen AI 9 365 and 32 GB of RAM, VIctory-NVIDIA (before Darner) rendered
 about 10 frames a second in the opening, about 38 shown with 4x frame
 generation. Frame generation makes motion smoother, but the game doesn't respond
 any faster. 32 GB of RAM is the minimum; close other programs while playing.
 
 ## For testers (PortWatch and others)
 
-**Test X2Win's own engine.** On NVIDIA cards the launcher picks VIctory-NVIDIA by
-default, and that is VIctory-NVIDIA unchanged (test it under its own name). What is
+**Test X2Win's own engine.** On NVIDIA cards the launcher picks Darner by
+default, and that is Darner unchanged (test it under its own name). What is
 new here is X2Win's engine and the launcher.
 
 1. Install with the commands at the top of this page. Your own copy of the game
@@ -123,7 +122,7 @@ The game's process is `victory.exe`.
 
 X2Win's own engine is Belobug's [VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)
 (described below; it already carries pull requests from many people), with these
-changes on top. VIctory-NVIDIA is not changed.
+changes on top. Darner is not changed.
 
 Made for X2Win:
 
@@ -331,9 +330,9 @@ commits taken from elsewhere name the commit and its author.
   cube gradients, sparse textures.
 - **[Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)**:
   the ambient light idea, pipeline workers, and work by romainhedouin.
-- **[trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)**,
-  on readmet3xt-lab's foxhound: the NVIDIA engine the launcher plays with on
-  NVIDIA cards (built from its own source; none of its code is in this tree).
+- **[TrustNo1/Darner](https://codefloe.com/TrustNo1/Darner)** (VIctory-NVIDIA's
+  continuation, on readmet3xt-lab's foxhound): the NVIDIA engine the launcher plays
+  with on NVIDIA cards (built from its own source; none of its code is in this tree).
 - **[FQY55kai/ZJOU-VICTORY](https://github.com/FQY55kai/ZJOU-VICTORY)**.
 - **[myokex/victory-amd](https://github.com/myokex/victory-amd)**: the guard over
   every view of a page (with Spexivus, joroyt and tightfall), and Joshua Odom's

@@ -1,9 +1,9 @@
 //! Which emulator plays the game: X2Win's own (from Belobug's AMD version) or
-//! VIctory-NVIDIA, picked from the graphics card unless Settings names one.
+//! Darner (VIctory-NVIDIA's continuation, by the same author), picked from the
+//! graphics card unless Settings names one.
 //!
-//! VIctory-NVIDIA lives in engines\victory-nvidia (setup.ps1 downloads and
-//! builds it on PCs with an NVIDIA card) and starts through its own
-//! scripts\play-foxhound.ps1. Both engines read the same saves (data_dir);
+//! Darner lives in engines\darner (setup.ps1 downloads and builds it on PCs
+//! with an NVIDIA card) and starts through its own scripts\play-nvidia.ps1. Both engines read the same saves (data_dir);
 //! the saves are copied aside whenever the engine changes.
 
 use crate::settings::{Settings, data_dir, root};
@@ -29,25 +29,25 @@ impl Engine {
     pub fn name(self) -> &'static str {
         match self {
             Engine::X2Win => "X2Win",
-            Engine::Nvidia => "VIctory-NVIDIA",
+            Engine::Nvidia => "Darner",
         }
     }
 }
 
-/// VIctory-NVIDIA's folder.
+/// Darner's folder.
 pub fn nvidia_dir() -> PathBuf {
-    root().join("engines").join("victory-nvidia")
+    root().join("engines").join("darner")
 }
 
 /// Its emulator for a build ("diag" or "release"): that build, else the
 /// other one when only it is built.
 pub fn nvidia_exe(build: &str) -> Option<PathBuf> {
     let other = if build == "release" { "diag" } else { "release" };
-    [build, other].iter().map(|b| nvidia_dir().join("target").join(b).join("victory.exe")).find(|p| p.is_file())
+    [build, other].iter().map(|b| nvidia_dir().join("target").join(b).join("darner.exe")).find(|p| p.is_file())
 }
 
 pub fn nvidia_installed() -> bool {
-    nvidia_exe("diag").is_some() && nvidia_dir().join("scripts").join("play-foxhound.ps1").is_file()
+    nvidia_exe("diag").is_some() && nvidia_dir().join("scripts").join("play-nvidia.ps1").is_file()
 }
 
 /// NVIDIA's DLSS files (Get-NVIDIA-DLSS.cmd puts them there). A folder with
@@ -57,20 +57,20 @@ pub fn nvidia_files() -> bool {
     sl.join("sl.interposer.dll").is_file() && sl.join("sl.dlss.dll").is_file()
 }
 
-/// What VIctory-NVIDIA's F1 menu saved: applied at every start, over the launcher's choices.
+/// What Darner's F1 menu saved: applied at every start, over the launcher's choices.
 pub fn menu_file() -> PathBuf {
-    nvidia_dir().join("victory-settings.txt")
+    nvidia_dir().join("darner-settings.txt")
 }
 
 /// The engine for a choice ("auto", "x2win", "nvidia"), the card's maker and
-/// whether VIctory-NVIDIA is installed, and why.
+/// whether Darner is installed, and why.
 pub fn resolve_with(choice: &str, vendor: &str, installed: bool) -> (Engine, &'static str) {
     match choice {
         "x2win" => (Engine::X2Win, "chosen in Settings"),
         "nvidia" if installed => (Engine::Nvidia, "chosen in Settings"),
-        "nvidia" => (Engine::X2Win, "VIctory-NVIDIA is chosen but not installed: Setup & Update builds it"),
+        "nvidia" => (Engine::X2Win, "Darner is chosen but not installed: Setup & Update builds it"),
         _ if vendor == "nvidia" && installed => (Engine::Nvidia, "automatic: an NVIDIA card"),
-        _ if vendor == "nvidia" => (Engine::X2Win, "automatic: VIctory-NVIDIA is not installed yet (Setup & Update builds it)"),
+        _ if vendor == "nvidia" => (Engine::X2Win, "automatic: Darner is not installed yet (Setup & Update builds it)"),
         _ if vendor.is_empty() => (Engine::X2Win, "automatic"),
         _ => (Engine::X2Win, "automatic: not an NVIDIA card"),
     }
@@ -117,7 +117,7 @@ fn q(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-/// How VIctory-NVIDIA is started.
+/// How Darner is started.
 pub struct NvidiaStart<'a> {
     pub script: PathBuf,
     pub game: &'a Path,
@@ -128,7 +128,7 @@ pub struct NvidiaStart<'a> {
     /// 0 (off) or 2 to 4 frames shown for each one made
     pub frame_gen: u32,
     pub fps: u32,
-    /// VICTORY_* switches for -More.
+    /// DARNER_* switches for -More.
     pub more: Vec<(&'static str, String)>,
     /// Where its log is copied when the game ends (the launcher's logs).
     pub log: &'a Path,
@@ -153,7 +153,7 @@ pub fn nvidia_command(s: &NvidiaStart) -> String {
         c.push_str(&format!(" -More @{{{}}}", more.join("; ")));
     }
     c.push_str(&format!(
-        "; $l = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'victory\\logs\\victory-nvidia-*.log') -ErrorAction SilentlyContinue | \
+        "; $l = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'darner\\logs\\darner-nvidia-*.log') -ErrorAction SilentlyContinue | \
          Where-Object LastWriteTime -ge $began | Sort-Object LastWriteTime | Select-Object -Last 1; \
          if ($l) {{ Copy-Item -LiteralPath $l.FullName -Destination {} }}",
         q(&s.log.to_string_lossy())
@@ -166,7 +166,7 @@ pub fn nvidia_command(s: &NvidiaStart) -> String {
 pub fn get_nvidia_files() -> Result<(), String> {
     let cmd = nvidia_dir().join("Get-NVIDIA-DLSS.cmd");
     if !cmd.is_file() {
-        return Err("VIctory-NVIDIA is not installed: run Setup & Update first.".to_owned());
+        return Err("Darner is not installed: run Setup & Update first.".to_owned());
     }
     use std::os::windows::process::CommandExt;
     // `start` takes the window title as its first quoted argument: written out as is.
@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn the_command_quotes_paths_and_turns_dlss_on_for_frame_generation() {
-        let script = PathBuf::from(r"C:\X2Win\engines\victory-nvidia\scripts\play-foxhound.ps1");
+        let script = PathBuf::from(r"C:\X2Win\engines\darner\scripts\play-nvidia.ps1");
         let game = PathBuf::from(r"D:\Bob's Games\game_scarlett_master.exe");
         let log = PathBuf::from(r"C:\X2Win\logs\1.log");
         let start = NvidiaStart {
@@ -211,13 +211,13 @@ mod tests {
             dlss: "off",
             frame_gen: 3,
             fps: 30,
-            more: vec![("VICTORY_ADAPTER", "NVIDIA".to_owned()), ("VICTORY_DATA_DIR", r"D:\data".to_owned())],
+            more: vec![("DARNER_ADAPTER", "NVIDIA".to_owned()), ("DARNER_DATA_DIR", r"D:\data".to_owned())],
             log: &log,
         };
         let c = nvidia_command(&start);
         assert!(c.contains(r"-Exe 'D:\Bob''s Games\game_scarlett_master.exe'"), "{c}");
         assert!(c.contains("-Build diag -SeriesS -Dlss quality -FrameGen -FrameGenX 3 -Fps 30"), "{c}");
-        assert!(c.contains(r"-More @{VICTORY_ADAPTER='NVIDIA'; VICTORY_DATA_DIR='D:\data'}"), "{c}");
+        assert!(c.contains(r"-More @{DARNER_ADAPTER='NVIDIA'; DARNER_DATA_DIR='D:\data'}"), "{c}");
         assert!(c.ends_with(r"Copy-Item -LiteralPath $l.FullName -Destination 'C:\X2Win\logs\1.log' }"), "{c}");
 
         let off = NvidiaStart { frame_gen: 0, series_s: false, more: Vec::new(), ..start };

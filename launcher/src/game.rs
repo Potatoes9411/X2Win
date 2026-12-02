@@ -1,5 +1,5 @@
 //! Starting the game with the engine for this PC: X2Win's own through
-//! scripts\play.ps1, or VIctory-NVIDIA through its play-foxhound.ps1.
+//! scripts\play.ps1, or Darner through its play-nvidia.ps1.
 
 use crate::detect::{Detected, NO_WINDOW};
 use crate::engine::{self, Engine, NvidiaStart};
@@ -109,7 +109,7 @@ pub fn start(settings: &mut Settings) -> Result<(Child, Engine), String> {
             .creation_flags(NO_WINDOW)
             .spawn(),
         Engine::Nvidia => {
-            let victory = engine::nvidia_exe(&build).ok_or("VIctory-NVIDIA is not built: run Setup & Update.")?;
+            let victory = engine::nvidia_exe(&build).ok_or("Darner is not built: run Setup & Update.")?;
             // The build that is there (release is used when diag is missing, and the other way round).
             let build = victory.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or(build);
             let command = engine::nvidia_command(&nvidia_start(settings, &exe, &build, &log));
@@ -124,21 +124,22 @@ pub fn start(settings: &mut Settings) -> Result<(Child, Engine), String> {
     child.map(|c| (c, engine)).map_err(|e| format!("Could not start PowerShell: {e}"))
 }
 
-/// The launcher's settings as VIctory-NVIDIA's options. Its F1 menu's own
-/// saved choices (victory-settings.txt) still win over these.
+/// The launcher's settings as Darner's options. Its F1 menu's own saved
+/// choices (darner-settings.txt) still win over these. Mouse and keyboard are
+/// on (DARNER_MNK), with the keys the launcher's Controls page writes to its bindings.ini.
 fn nvidia_start<'a>(s: &'a Settings, game: &'a std::path::Path, build: &'a str, log: &'a std::path::Path) -> NvidiaStart<'a> {
     let custom = s.custom();
     let console = if custom && !s.get("Console").is_empty() && s.get("Console") != "auto" { s.get("Console") } else { s.get("AutoConsole") };
-    let mut more: Vec<(&'static str, String)> = vec![("VICTORY_DATA_DIR", data_dir().to_string_lossy().to_string())];
+    let mut more: Vec<(&'static str, String)> = vec![("DARNER_DATA_DIR", data_dir().to_string_lossy().to_string()), ("DARNER_MNK", "1".to_owned())];
     // The card: the one chosen in Settings, else the NVIDIA one.
     let card = s.get("VICTORY_D3D12_ADAPTER");
     if !card.is_empty() {
-        more.push(("VICTORY_ADAPTER", card.to_owned()));
+        more.push(("DARNER_ADAPTER", card.to_owned()));
     } else if s.get("Vendor") == "nvidia" {
-        more.push(("VICTORY_ADAPTER", "NVIDIA".to_owned()));
+        more.push(("DARNER_ADAPTER", "NVIDIA".to_owned()));
     }
     if custom && !s.get("VICTORY_AMBIENT").is_empty() {
-        more.push(("VICTORY_AMBIENT", s.get("VICTORY_AMBIENT").to_owned()));
+        more.push(("DARNER_AMBIENT", s.get("VICTORY_AMBIENT").to_owned()));
     }
     let dlss = match s.get("NvDlss") {
         d @ ("dlaa" | "quality" | "balanced" | "performance") => d,
